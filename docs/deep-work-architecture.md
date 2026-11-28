@@ -152,7 +152,7 @@ A session nobody wraps up stays `WRAPPING_UP`. Step 4 (the Slack bot) will nudge
 - **Stopping early:** stopping before the first check locks the chat again until they reshare. The check schedule is kept.
 - **Always allowed:** End session and the summary step never need sharing.
 - **Closing the page:** the page sends a `stopped` beacon so the server knows sharing ended.
-- **Reminder chime:** if they still haven't shared 5 minutes after joining, the page plays the beeping alarm once (`shareReminderDelayMs`).
+- **Reminder chime:** if they still haven't shared 5 minutes after joining, the page plays the beeping alarm once (`shareReminderDelayMs`). `DEEP_WORK_SHARE_REMINDER_MINUTES` shortens this, and the matching Slack reminder, for local testing.
 
 
 For local testing, `DEEP_WORK_SCREEN_CHECK_MINUTES=3` (ignored in production) shortens the interval, and frames come every interval ÷ 6.

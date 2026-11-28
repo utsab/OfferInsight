@@ -271,7 +271,7 @@ export default function DeepWorkRoom({ sessionId }: { sessionId: string }) {
   // Chime once if they still haven't shared 5 minutes after joining. The Join click on the
   // Overview tab usually lets sound play here; after a page reload, a click on the page does.
   const shareReminderPlayed = useRef(false);
-  const reminderDelay = data ? shareReminderDelayMs(data.session, sharing) : null;
+  const reminderDelay = data ? shareReminderDelayMs(data.session, sharing, Date.now(), data.shareReminderMs) : null;
   useEffect(() => {
     unlockAlertSound();
   }, []);
@@ -279,7 +279,7 @@ export default function DeepWorkRoom({ sessionId }: { sessionId: string }) {
     if (reminderDelay === null || shareReminderPlayed.current) return;
     const timer = setTimeout(() => {
       const current = dataRef.current;
-      if (current && shareReminderDelayMs(current.session, roomRef.current !== null) !== null) {
+      if (current && shareReminderDelayMs(current.session, roomRef.current !== null, Date.now(), current.shareReminderMs) !== null) {
         shareReminderPlayed.current = true;
         playDriftAlarm();
       }

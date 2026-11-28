@@ -12,7 +12,7 @@
  */
 import { Prisma } from '@prisma/client';
 import { livekitConfig } from '@/app/lib/deep-work/livekit';
-import { SHARE_REMINDER_MINUTES, sessionSlotLabel } from '@/app/lib/deep-work/sessions';
+import { sessionSlotLabel, shareReminderMinutes } from '@/app/lib/deep-work/sessions';
 import { getDeepWorkSlot, nextSlotStart } from '@/app/lib/deep-work/slots';
 import { SlackClient, slackClient } from '@/app/lib/deep-work/slack';
 import { prisma } from '@/db';
@@ -229,7 +229,7 @@ export async function onSessionJoined(session: JoinedSession, client = slackClie
           occurrenceStart: session.scheduledStart,
           sessionId: session.id,
           text: shareReminderText(session.id),
-          postAt: new Date(session.startedAt.getTime() + SHARE_REMINDER_MINUTES * 60_000),
+          postAt: new Date(session.startedAt.getTime() + shareReminderMinutes() * 60_000),
         });
       }
       await queue(c, {

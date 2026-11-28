@@ -4,6 +4,7 @@ import { livekitConfig } from '@/app/lib/deep-work/livekit';
 import { screenCheckTiming } from '@/app/lib/deep-work/screen-checks';
 import {
   screenShareRequired,
+  shareReminderMinutes,
   toMessageView,
   toSessionView,
   type DeepWorkSessionPayload,
@@ -53,5 +54,6 @@ export async function sessionPayload(sessionId: string): Promise<DeepWorkSession
     messages: session.messages.map(toMessageView),
     livekitConfigured: livekitConfig() !== null,
     screenCheck: screenCheckTiming(),
+    shareReminderMs: shareReminderMinutes() * 60_000,
   };
 }

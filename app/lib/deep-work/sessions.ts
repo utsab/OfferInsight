@@ -31,6 +31,12 @@ export function sessionPhase(session: {
 /** Chime if a student who must share still hasn't, this long after joining. */
 export const SHARE_REMINDER_MINUTES = 5;
 
+/** Minutes before the share reminder. DEEP_WORK_SHARE_REMINDER_MINUTES shortens it for local testing (ignored in production). */
+export function shareReminderMinutes(env: NodeJS.ProcessEnv = process.env): number {
+  const override = Number(env.DEEP_WORK_SHARE_REMINDER_MINUTES);
+  return env.NODE_ENV !== 'production' && Number.isFinite(override) && override > 0 ? override : SHARE_REMINDER_MINUTES;
+}
+
 /**
  * Milliseconds until the "you haven't shared yet" chime, or null when it doesn't apply:
  * sharing isn't required, they're sharing now, or they already shared once this session
@@ -39,10 +45,11 @@ export const SHARE_REMINDER_MINUTES = 5;
 export function shareReminderDelayMs(
   session: Pick<DeepWorkSessionView, 'status' | 'shareRequired' | 'nextScreenCheckAt' | 'startedAt'>,
   sharingNow: boolean,
-  now = Date.now()
+  now = Date.now(),
+  reminderMs = SHARE_REMINDER_MINUTES * 60_000
 ): number | null {
   if (session.status !== 'ACTIVE' || !session.shareRequired || sharingNow || session.nextScreenCheckAt) return null;
-  return Math.max(0, Date.parse(session.startedAt) + SHARE_REMINDER_MINUTES * 60_000 - now);
+  return Math.max(0, Date.parse(session.startedAt) + reminderMs - now);
 }
 
 export function roomNameForSession(sessionId: string): string {
@@ -159,6 +166,8 @@ export type DeepWorkSessionPayload = {
   livekitConfigured: boolean;
   /** How often the browser keeps a frame and sends a screen check */
   screenCheck: { checkIntervalMs: number; frameIntervalMs: number };
+  /** How long after joining the "you haven't shared yet" reminder fires */
+  shareReminderMs: number;
 };
 
 type SessionRow = {
