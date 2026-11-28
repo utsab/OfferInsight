@@ -95,6 +95,7 @@ model User {
   /// Slack email when it differs from the sign-in email; used to find them in Slack
   slackEmail             String?
   deepWorkSlackMessages  DeepWorkSlackMessage[]
+  deepWorkAbsences       DeepWorkAbsence[]
 
   @@index([assignedInstructorId])
 }
@@ -360,6 +361,21 @@ model DeepWorkSlackMessage {
 
   @@unique([userId, kind, occurrenceStart])
   @@index([sessionId])
+}
+
+/// A scheduled Deep Work session the student never joined, logged after it ended.
+model DeepWorkAbsence {
+  id              String    @id @default(cuid())
+  userId          String
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  slotKey         String
+  /// Start of the missed slot occurrence (UTC)
+  occurrenceStart DateTime
+  /// When the "absence logged" email went out; null if it couldn't be sent
+  emailedAt       DateTime?
+  createdAt       DateTime  @default(now())
+
+  @@unique([userId, occurrenceStart])
 }
 
 enum DeepWorkSlackMessageKind {

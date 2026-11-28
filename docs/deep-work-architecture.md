@@ -175,3 +175,13 @@ The app doesn't poll every minute. Future messages are queued in Slack with `cha
 | **Summary DM** | When the summary is saved | `POST /messages` | n/a, sent immediately |
 
 All Slack calls are best-effort: errors are logged and never fail the request. Without `SLACK_BOT_TOKEN` they're skipped entirely. `GET /api/cron/deep-work-reminders?dryRun=true` (with the cron secret) lists what would be queued.
+
+### 8. Absences
+
+*Code: `app/api/cron/deep-work-absences/route.ts`, `app/lib/deep-work/absences.ts`, `buildDeepWorkAbsenceEmail` in `app/lib/email.ts`*
+
+Shortly after sessions end, a cron checks each signup's most recent ended occurrence (`lastEndedSlotStart`). If the student never joined, meaning there's no `DeepWorkSession` for that start, it logs a `DeepWorkAbsence` row once and emails the student. The email says an absence was logged and has a **Reschedule Deep Work** button linking to `/account#deep-work`.
+
+- **Schedule:** it runs at 22:10, 00:10, 04:10 and 05:10 UTC, which is 10 minutes after each slot ends in standard time (70 minutes in daylight time). Each run checks the last 30 hours, so a late or missed run catches up.
+- **What doesn't count:** a slot picked after its session already started isn't an absence. Joining late, any time before the end, isn't one either.
+- **Testing:** `GET /api/cron/deep-work-absences?dryRun=true`, sent with the cron secret, lists who would be logged without sending anything.

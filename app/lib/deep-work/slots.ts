@@ -128,6 +128,14 @@ export function nextSlotStart(slot: DeepWorkSlot, now = new Date()): Date {
   throw new Error(`No upcoming occurrence for slot ${slot.key}`);
 }
 
+/**
+ * Start of the slot's most recent occurrence that has already ended, e.g. last Monday's
+ * 7 PM session once it's past 9 PM. Exactly one occurrence ends in any 7-day window.
+ */
+export function lastEndedSlotStart(slot: DeepWorkSlot, now = new Date()): Date {
+  return nextSlotStart(slot, new Date(now.getTime() - 7 * 24 * 60 * MINUTE_MS));
+}
+
 export type NextDeepWorkSession = {
   slotKey: string;
   startIso: string;

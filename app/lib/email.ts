@@ -279,3 +279,36 @@ The Resume Book Team`;
 
   return { subject, text, html };
 }
+/** Sent after a Deep Work session the student signed up for but never joined. */
+export function buildDeepWorkAbsenceEmail(input: {
+  studentName: string | null;
+  /** e.g. "Monday, November 30 at 7:00 PM PST" */
+  sessionLabel: string;
+}): BuiltEmail {
+  const name = input.studentName || "there";
+  const rescheduleUrl = appUrl("/account#deep-work");
+  const subject = `Absence logged for your Deep Work session on ${input.sessionLabel.split(" at ")[0]}`;
+  const lead = `You didn't join your Deep Work session on ${input.sessionLabel}, so an absence was logged.`;
+  const makeUp =
+    "Want to make up the time? You can pick different Deep Work sessions that fit your week better, and join the next one.";
+
+  const text = `Hi ${name},
+
+${lead}
+
+${makeUp}${rescheduleUrl ? `\n${rescheduleUrl}` : ""}
+
+Best,
+The Resume Book Team`;
+
+  const html = emailLayout({
+    heading: "Absence logged for your Deep Work session",
+    bodyHtml: `<p>Hi ${escapeHtml(name)},</p>
+  <p>${escapeHtml(lead)}</p>
+  <p>${escapeHtml(makeUp)}</p>
+  ${rescheduleUrl ? emailButton(rescheduleUrl, "Reschedule Deep Work") : ""}
+  <p>Best,<br>The Resume Book Team</p>`,
+  });
+
+  return { subject, text, html };
+}
