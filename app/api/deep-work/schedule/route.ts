@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getUserIdForRequest } from '@/app/lib/api-user-helper';
+import { syncPreSessionReminders } from '@/app/lib/deep-work/notifications';
 import { deepWorkSchedulePayload, validateSlotSelection } from '@/app/lib/deep-work/slots';
 import { prisma } from '@/db';
 
@@ -52,6 +53,9 @@ export async function PUT(request: NextRequest) {
         data: (slotKeys as string[]).map((slotKey) => ({ userId, slotKey })),
       }),
     ]);
+
+    // Cancel Slack reminders for dropped slots and queue ones for the new picks.
+    await syncPreSessionReminders(userId, slotKeys as string[]);
 
     return NextResponse.json(deepWorkSchedulePayload(slotKeys as string[]));
   } catch (error) {

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { findOwnSession, sessionPayload, studentIdForRequest } from '@/app/lib/deep-work/session-store';
+import { onScreenShareStarted } from '@/app/lib/deep-work/notifications';
 import { screenCheckTiming } from '@/app/lib/deep-work/screen-checks';
 import { prisma } from '@/db';
 
@@ -42,6 +43,7 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
             ? new Date(now.getTime() + timing.frameIntervalMs)
             : next;
       await prisma.deepWorkSession.update({ where: { id }, data: { screenShareOn: true, nextScreenCheckAt } });
+      await onScreenShareStarted(id);
     } else if (action === 'stopped') {
       await prisma.deepWorkSession.update({ where: { id }, data: { screenShareOn: false } });
     } else if (session.pendingShareChoice) {

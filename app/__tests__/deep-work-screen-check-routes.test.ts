@@ -13,7 +13,10 @@ jest.mock('@/app/lib/deep-work/screen-checks', () => ({
   runScreenCheck: jest.fn(),
 }));
 
+jest.mock('@/app/lib/deep-work/notifications', () => ({ onDriftedAtFirstCheck: jest.fn(), onScreenShareStarted: jest.fn() }));
+
 import { NextRequest } from 'next/server';
+import { onDriftedAtFirstCheck, onScreenShareStarted } from '@/app/lib/deep-work/notifications';
 import { POST as screenCheck } from '@/app/api/deep-work/sessions/[id]/screen-check/route';
 import { POST as screenShare } from '@/app/api/deep-work/sessions/[id]/screen-share/route';
 import { getUserIdForRequest } from '@/app/lib/api-user-helper';
@@ -83,6 +86,14 @@ describe('POST /screen-check', () => {
     await screenCheck(post('screen-check', goodBody), params);
     expect(db.deepWorkMessage.create.mock.calls[0][0].data.content).toContain("It's up to you.");
     expect(db.deepWorkSession.update).toHaveBeenCalledWith({ where: { id: 's1' }, data: { pendingShareChoice: true, firstCheckOnTrack: false } });
+    expect(onDriftedAtFirstCheck).toHaveBeenCalledWith(expect.objectContaining({ id: 's1' }), 'You seem to have drifted from your plan.');
+  });
+
+  it('only sends the Slack drift nudge at the 30-minute check', async () => {
+    db.deepWorkSession.findUnique.mockResolvedValue(row({ firstCheckOnTrack: true }));
+    mockCheck.mockResolvedValue({ onTrack: false, note: 'x', message: 'Drifted.' });
+    await screenCheck(post('screen-check', goodBody), params);
+    expect(onDriftedAtFirstCheck).not.toHaveBeenCalled();
   });
 
   it('keeps the 30-minute result on later checks', async () => {
@@ -133,6 +144,7 @@ describe('POST /screen-share', () => {
     const data = db.deepWorkSession.update.mock.calls[0][0].data;
     expect(data.screenShareOn).toBe(true);
     expect(data.nextScreenCheckAt.toISOString()).toBe('2026-11-27T04:00:00.000Z');
+    expect(onScreenShareStarted).toHaveBeenCalledWith('s1');
   });
 
   it('keeps a pending check after a refresh', async () => {

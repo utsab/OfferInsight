@@ -90,6 +90,9 @@ model User {
   assignedInstructor     Instructor? @relation("AssignedStudents", fields: [assignedInstructorId], references: [id], onDelete: SetNull)
   deepWorkSlots          DeepWorkSlotSignup[]
   deepWorkSessions       DeepWorkSession[]
+  /// Slack member id, found by email the first time we message them; null = not matched yet
+  slackUserId            String?
+  deepWorkSlackMessages  DeepWorkSlackMessage[]
 
   @@index([assignedInstructorId])
 }
@@ -332,6 +335,35 @@ model DeepWorkScreenCheck {
   frameCount Int
 
   @@index([sessionId, checkedAt])
+}
+
+/// A Slack DM we queued with chat.scheduleMessage, kept so it can be cancelled.
+model DeepWorkSlackMessage {
+  id             String                   @id @default(cuid())
+  userId         String
+  user           User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  kind           DeepWorkSlackMessageKind
+  /// The slot occurrence (PRE_SESSION) or session start this message belongs to
+  occurrenceStart DateTime
+  slotKey        String
+  /// Set for messages tied to a joined session (SHARE_REMINDER, SUMMARY_NUDGE)
+  sessionId      String?
+  slackChannel   String
+  /// scheduled_message_id from Slack; needed to delete it
+  slackMessageId String
+  postAt         DateTime
+  /// Set when we cancelled it in Slack (slot changed, student shared, summary saved)
+  cancelledAt    DateTime?
+  createdAt      DateTime                 @default(now())
+
+  @@unique([userId, kind, occurrenceStart])
+  @@index([sessionId])
+}
+
+enum DeepWorkSlackMessageKind {
+  PRE_SESSION
+  SHARE_REMINDER
+  SUMMARY_NUDGE
 }
 
 enum DeepWorkSessionStatus {

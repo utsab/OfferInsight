@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { anthropicConfigured, runHostTurn } from '@/app/lib/deep-work/ai-host';
+import { onSummarySaved } from '@/app/lib/deep-work/notifications';
 import { findOwnSession, isShareRequired, sessionPayload, studentIdForRequest } from '@/app/lib/deep-work/session-store';
 import { sessionPhase, sessionSlotLabel, validateStudentMessage } from '@/app/lib/deep-work/sessions';
 import { prisma } from '@/db';
@@ -76,6 +77,10 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
       prisma.deepWorkMessage.create({ data: { sessionId: id, role: 'AI', content: turn.reply } }),
       ...(updates ? [prisma.deepWorkSession.update({ where: { id }, data: updates })] : []),
     ]);
+
+    if (phase === 'summary' && turn.summary) {
+      await onSummarySaved(session, turn.summary);
+    }
 
     return NextResponse.json(await sessionPayload(id));
   } catch (error) {

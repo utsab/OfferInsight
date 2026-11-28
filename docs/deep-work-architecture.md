@@ -1,6 +1,6 @@
 # Deep Work architecture
 
-The parts added so far: weekly slot signup (step 1), the session room with its AI host and screen share (step 2), and the 30-minute screen checks (step 3). The Slack bot (step 4) comes later. The image below doesn't show the screen check routes yet; the Mermaid diagram does.
+The parts added so far: weekly slot signup (step 1), the session room with its AI host and screen share (step 2), and the 30-minute screen checks (step 3). Slack notifications (step 4) are workflow 7. The image below doesn't show the screen check routes yet; the Mermaid diagram does.
 
 ![Deep Work system diagram](deep-work-architecture.svg)
 
@@ -157,9 +157,20 @@ A session nobody wraps up stays `WRAPPING_UP`. Step 4 (the Slack bot) will nudge
 
 For local testing, `DEEP_WORK_SCREEN_CHECK_MINUTES=3` (ignored in production) shortens the interval, and frames come every interval ÷ 6.
 
-## Planned: notifications (step 4, Slack or SMS)
+### 7. Slack notifications
 
-On top of the reminder before each session and the summary nudge from the plan, send two messages during a session:
+*Code: `app/lib/deep-work/slack.ts` (Slack Web API client), `app/lib/deep-work/notifications.ts` (what to send and when), `app/api/cron/deep-work-reminders/route.ts` (daily cron)*
 
-1. **5 minutes in, not sharing yet:** remind them to share their screen. This is a session that's `ACTIVE`, more than 5 minutes past `startedAt`, with `nextScreenCheckAt` still null (sharing never started). The room page already plays a chime for the same case.
-2. **30 minutes in, drifted:** encourage them to refocus. This is a session where `firstCheckOnTrack` is `false`, sent when the 30-minute check is saved.
+Students are matched to Slack by their OfferInsight email (`users.lookupByEmail`) the first time we message them, and their Slack member id is saved on `User.slackUserId`. Students who aren't in the workspace are skipped. Messages go to the bot's DM with each student.
+
+The app doesn't poll every minute. Future messages are queued in Slack with `chat.scheduleMessage`, and each queued message is recorded as a `DeepWorkSlackMessage` row (Slack's scheduled id, channel, `postAt`) so it can be cancelled with `chat.deleteScheduledMessage`. A unique key on (`userId`, `kind`, `occurrenceStart`) means re-runs never queue a message twice.
+
+| Message | When | Queued by | Cancelled when |
+|---|---|---|---|
+| **Pre-session reminder** (`PRE_SESSION`) | 30 minutes before each slot | The daily cron (`/api/cron/deep-work-reminders`, 15:00 UTC) for sessions in the next 36 hours, and `PUT /schedule` when slots change | The student drops that slot |
+| **Share reminder** (`SHARE_REMINDER`) | 5 minutes after joining, if not sharing | `POST /sessions/join` (only when LiveKit is set up) | Screen sharing starts (`POST /screen-share` with `started`) |
+| **Drift nudge** | Right away, when the 30-minute check finds them off their plan | `POST /screen-check` (first check only) | n/a, sent immediately |
+| **Summary nudge** (`SUMMARY_NUDGE`) | 5 minutes after the session's scheduled end | `POST /sessions/join` | The summary is saved (`POST /messages` in the summary phase) |
+| **Summary DM** | When the summary is saved | `POST /messages` | n/a, sent immediately |
+
+All Slack calls are best-effort: errors are logged and never fail the request. Without `SLACK_BOT_TOKEN` they're skipped entirely. `GET /api/cron/deep-work-reminders?dryRun=true` (with the cron secret) lists what would be queued.

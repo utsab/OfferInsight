@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { anthropicConfigured } from '@/app/lib/deep-work/ai-host';
+import { onDriftedAtFirstCheck } from '@/app/lib/deep-work/notifications';
 import { findOwnSession, sessionPayload, studentIdForRequest } from '@/app/lib/deep-work/session-store';
 import {
   MAX_CONTACT_SHEET_BYTES,
@@ -88,6 +89,10 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
         },
       }),
     ]);
+
+    if (session.firstCheckOnTrack === null && !result.onTrack) {
+      await onDriftedAtFirstCheck(session, result.message);
+    }
 
     return NextResponse.json({ skipped: false, onTrack: result.onTrack, ...(await sessionPayload(id)) });
   } catch (error) {

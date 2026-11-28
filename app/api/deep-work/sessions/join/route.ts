@@ -8,6 +8,7 @@ import {
   practiceModeEnabled,
 } from '@/app/lib/deep-work/slots';
 import { livekitConfig } from '@/app/lib/deep-work/livekit';
+import { onSessionJoined } from '@/app/lib/deep-work/notifications';
 import { openingMessage, PRACTICE_SLOT_KEY, roomNameForSession } from '@/app/lib/deep-work/sessions';
 import { prisma } from '@/db';
 
@@ -70,6 +71,7 @@ export async function POST(request: NextRequest) {
           scheduledStart,
           scheduledEnd: new Date(scheduledStart.getTime() + DEEP_WORK_SESSION_MINUTES * 60_000),
         }));
+      await onSessionJoined(session);
       return NextResponse.json({ sessionId: session.id });
     }
 
@@ -86,6 +88,8 @@ export async function POST(request: NextRequest) {
       scheduledStart: new Date(joinable.startIso),
       scheduledEnd: new Date(joinable.endIso),
     });
+    // Queues the 5-minute share reminder and the summary nudge (once per session).
+    await onSessionJoined(session);
     return NextResponse.json({ sessionId: session.id });
   } catch (error) {
     console.error('Error joining Deep Work session:', error);
