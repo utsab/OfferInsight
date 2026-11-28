@@ -168,6 +168,7 @@ The app doesn't poll every minute. Future messages are queued in Slack with `cha
 | Message | When | Queued by | Cancelled when |
 |---|---|---|---|
 | **Pre-session reminder** (`PRE_SESSION`) | 30 minutes before each slot | The daily cron (`/api/cron/deep-work-reminders`, 15:00 UTC) for sessions in the next 36 hours, and `PUT /schedule` when slots change | The student drops that slot |
+| **Not joined yet** (`NO_SHOW`) | 5 minutes after each slot starts | Queued together with the pre-session reminder | They join the session (`POST /sessions/join`), or drop that slot |
 | **Share reminder** (`SHARE_REMINDER`) | 5 minutes after joining, if not sharing | `POST /sessions/join` (only when LiveKit is set up) | Screen sharing starts (`POST /screen-share` with `started`) |
 | **Drift nudge** | Right away, when the 30-minute check finds them off their plan | `POST /screen-check` (first check only) | n/a, sent immediately |
 | **Summary nudge** (`SUMMARY_NUDGE`) | 5 minutes after the session's scheduled end | `POST /sessions/join` | The summary is saved (`POST /messages` in the summary phase) |

@@ -5,6 +5,7 @@
  *
  * Messages:
  * - PRE_SESSION: 30 minutes before each slot (queued by the daily cron and on slot changes)
+ * - NO_SHOW: 5 minutes after a slot starts, queued with PRE_SESSION, cancelled when they join
  * - SHARE_REMINDER: 5 minutes after joining, cancelled as soon as screen sharing starts
  * - drift nudge: sent right away when the 30-minute check finds them off their plan
  * - SUMMARY_NUDGE: 5 minutes after the session ends, cancelled when the summary is saved
@@ -19,10 +20,11 @@ import { prisma } from '@/db';
 
 export const PRE_SESSION_REMINDER_MINUTES = 30;
 export const SUMMARY_NUDGE_MINUTES = 5;
+export const NO_SHOW_NUDGE_MINUTES = 5;
 /** The daily cron queues reminders this far ahead (a day plus slack for a late run). */
 export const REMINDER_HORIZON_HOURS = 36;
 
-type Kind = 'PRE_SESSION' | 'SHARE_REMINDER' | 'SUMMARY_NUDGE';
+type Kind = 'PRE_SESSION' | 'NO_SHOW' | 'SHARE_REMINDER' | 'SUMMARY_NUDGE';
 
 export function appUrl(env: NodeJS.ProcessEnv = process.env): string {
   return (env.AUTH_URL || env.NEXTAUTH_URL || 'http://localhost:3000').replace(/\/+$/, '');
@@ -42,6 +44,13 @@ export function preSessionText(slotKey: string, start: Date, url = appUrl()): st
   return (
     `Your Deep Work session (${sessionSlotLabel(slotKey)} PT) starts at ${pacificTime(start)}, in 30 minutes. ` +
     `Joining opens 10 minutes before: ${url}/dashboard`
+  );
+}
+
+export function noShowText(slotKey: string, url = appUrl()): string {
+  return (
+    `Your Deep Work session (${sessionSlotLabel(slotKey)} PT) started 5 minutes ago and you haven't joined yet. ` +
+    `It's not too late, so jump in: ${url}/dashboard`
   );
 }
 
@@ -193,12 +202,15 @@ async function sendNow(client: SlackClient, userId: string, text: string) {
 
 // ---- What the routes and the cron call ----
 
-/** Queue 30-minute reminders for the student's upcoming slots, and cancel ones for slots they dropped. */
+/**
+ * Queue the 30-minute reminder and the 5-minute "you haven't joined" nudge for the student's
+ * upcoming slots, and cancel both for slots they dropped.
+ */
 export async function syncPreSessionReminders(userId: string, slotKeys: readonly string[], now = new Date(), client = slackClient()) {
   await safely(
     'pre-session reminders',
     async (c) => {
-      await cancel(c, { userId, kind: 'PRE_SESSION', slotKey: { notIn: [...slotKeys] } });
+      await cancel(c, { userId, kind: { in: ['PRE_SESSION', 'NO_SHOW'] }, slotKey: { notIn: [...slotKeys] } });
       for (const occ of upcomingReminderOccurrences(slotKeys, now)) {
         await queue(c, {
           userId,
@@ -208,6 +220,14 @@ export async function syncPreSessionReminders(userId: string, slotKeys: readonly
           text: preSessionText(occ.slotKey, occ.start),
           postAt: occ.postAt,
         });
+        await queue(c, {
+          userId,
+          kind: 'NO_SHOW',
+          slotKey: occ.slotKey,
+          occurrenceStart: occ.start,
+          text: noShowText(occ.slotKey),
+          postAt: new Date(occ.start.getTime() + NO_SHOW_NUDGE_MINUTES * 60_000),
+        });
       }
     },
     client
@@ -216,11 +236,15 @@ export async function syncPreSessionReminders(userId: string, slotKeys: readonly
 
 type JoinedSession = { id: string; userId: string; slotKey: string; scheduledStart: Date; scheduledEnd: Date; startedAt: Date };
 
-/** On first join: queue the 5-minute share reminder and the end-of-session summary nudge. */
+/**
+ * On join: cancel the "you haven't joined" nudge for this slot, and queue the share
+ * reminder and the end-of-session summary nudge.
+ */
 export async function onSessionJoined(session: JoinedSession, client = slackClient()) {
   await safely(
     'join messages',
     async (c) => {
+      await cancel(c, { userId: session.userId, kind: 'NO_SHOW', occurrenceStart: session.scheduledStart });
       if (livekitConfig()) {
         await queue(c, {
           userId: session.userId,

@@ -364,6 +364,7 @@ model DeepWorkSlackMessage {
 
 enum DeepWorkSlackMessageKind {
   PRE_SESSION
+  NO_SHOW
   SHARE_REMINDER
   SUMMARY_NUDGE
 }

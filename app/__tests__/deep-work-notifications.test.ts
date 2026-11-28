@@ -92,9 +92,24 @@ describe('syncPreSessionReminders', () => {
     const client = fakeClient();
     db.deepWorkSlackMessage.findMany.mockResolvedValue([{ id: 'm1', slackChannel: 'D1', slackMessageId: 'Q0' }]);
     await syncPreSessionReminders('user-1', ['tue-14'], now, client as never);
-    expect(db.deepWorkSlackMessage.findMany.mock.calls[0][0].where).toMatchObject({ kind: 'PRE_SESSION', slotKey: { notIn: ['tue-14'] } });
+    expect(db.deepWorkSlackMessage.findMany.mock.calls[0][0].where).toMatchObject({
+      kind: { in: ['PRE_SESSION', 'NO_SHOW'] },
+      slotKey: { notIn: ['tue-14'] },
+    });
     expect(client.deleteScheduledMessage).toHaveBeenCalledWith('D1', 'Q0');
     expect(db.deepWorkSlackMessage.update.mock.calls[0][0].data.cancelledAt).toBeInstanceOf(Date);
+  });
+
+  it('queues the "you haven\'t joined" nudge 5 minutes after the start', async () => {
+    const client = fakeClient();
+    await syncPreSessionReminders('user-1', ['tue-14'], now, client as never);
+    expect(client.scheduleMessage).toHaveBeenCalledTimes(2);
+    expect(client.scheduleMessage).toHaveBeenLastCalledWith(
+      'D1',
+      expect.stringContaining("started 5 minutes ago and you haven't joined"),
+      new Date('2026-11-24T22:05:00Z')
+    );
+    expect(db.deepWorkSlackMessage.create.mock.calls[1][0].data).toMatchObject({ kind: 'NO_SHOW', slotKey: 'tue-14' });
   });
 
   it('does not queue a reminder twice', async () => {
@@ -142,6 +157,18 @@ describe('session messages', () => {
     ]);
     delete process.env.LIVEKIT_API_KEY;
     delete process.env.LIVEKIT_API_SECRET;
+  });
+
+  it('cancels the "you haven\'t joined" nudge when they join', async () => {
+    const client = fakeClient();
+    db.deepWorkSlackMessage.findMany.mockResolvedValueOnce([{ id: 'n1', slackChannel: 'D1', slackMessageId: 'QN' }]);
+    await onSessionJoined(session, client as never);
+    expect(db.deepWorkSlackMessage.findMany.mock.calls[0][0].where).toMatchObject({
+      userId: 'user-1',
+      kind: 'NO_SHOW',
+      occurrenceStart: session.scheduledStart,
+    });
+    expect(client.deleteScheduledMessage).toHaveBeenCalledWith('D1', 'QN');
   });
 
   it('skips the share reminder when screen sharing is not set up', async () => {
