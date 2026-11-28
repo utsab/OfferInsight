@@ -103,14 +103,39 @@ async function safely(label: string, fn: (client: SlackClient) => Promise<void>,
   }
 }
 
+/** The email to find a student by in Slack: their Slack email if they set one, else their sign-in email. */
+export function slackLookupEmail(user: { email: string | null; slackEmail: string | null }): string | null {
+  return user.slackEmail?.trim() || user.email?.trim() || null;
+}
+
+/** Look a student up in Slack now (after they change their Slack email) and save the match. */
+export async function matchSlackUser(userId: string, client = slackClient()): Promise<boolean | null> {
+  if (!client) return null;
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { email: true, slackEmail: true } });
+  const email = user ? slackLookupEmail(user) : null;
+  if (!email) return false;
+  try {
+    const slackUserId = await client.lookupUserIdByEmail(email);
+    await prisma.user.update({ where: { id: userId }, data: { slackUserId } });
+    return slackUserId !== null;
+  } catch (error) {
+    console.error('Deep Work Slack match failed:', error instanceof Error ? error.message : error);
+    return null;
+  }
+}
+
 /** The DM channel for a student, matching them to Slack by email the first time. */
 async function dmChannelFor(client: SlackClient, userId: string): Promise<string | null> {
-  const user = await prisma.user.findUnique({ where: { id: userId }, select: { email: true, slackUserId: true } });
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { email: true, slackEmail: true, slackUserId: true },
+  });
   if (!user) return null;
   let slackUserId = user.slackUserId;
   if (!slackUserId) {
-    if (!user.email) return null;
-    slackUserId = await client.lookupUserIdByEmail(user.email);
+    const email = slackLookupEmail(user);
+    if (!email) return null;
+    slackUserId = await client.lookupUserIdByEmail(email);
     if (!slackUserId) return null; // not in the Slack workspace
     await prisma.user.update({ where: { id: userId }, data: { slackUserId } });
   }

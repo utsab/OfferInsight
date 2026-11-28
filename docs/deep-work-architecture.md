@@ -161,7 +161,7 @@ For local testing, `DEEP_WORK_SCREEN_CHECK_MINUTES=3` (ignored in production) sh
 
 *Code: `app/lib/deep-work/slack.ts` (Slack Web API client), `app/lib/deep-work/notifications.ts` (what to send and when), `app/api/cron/deep-work-reminders/route.ts` (daily cron)*
 
-Students are matched to Slack by their OfferInsight email (`users.lookupByEmail`) the first time we message them, and their Slack member id is saved on `User.slackUserId`. Students who aren't in the workspace are skipped. Messages go to the bot's DM with each student.
+Students are matched to Slack by email (`users.lookupByEmail`) the first time we message them, and their Slack member id is saved on `User.slackUserId`. The email used is `User.slackEmail` if they set one on the Account page ("Slack reminders", `GET/PUT /api/deep-work/slack`), otherwise their sign-in email. Changing it clears the old match and looks them up again right away. Students who aren't in the workspace are skipped. Messages go to the bot's DM with each student.
 
 The app doesn't poll every minute. Future messages are queued in Slack with `chat.scheduleMessage`, and each queued message is recorded as a `DeepWorkSlackMessage` row (Slack's scheduled id, channel, `postAt`) so it can be cancelled with `chat.deleteScheduledMessage`. A unique key on (`userId`, `kind`, `occurrenceStart`) means re-runs never queue a message twice.
 

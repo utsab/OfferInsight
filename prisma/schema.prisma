@@ -92,6 +92,8 @@ model User {
   deepWorkSessions       DeepWorkSession[]
   /// Slack member id, found by email the first time we message them; null = not matched yet
   slackUserId            String?
+  /// Slack email when it differs from the sign-in email; used to find them in Slack
+  slackEmail             String?
   deepWorkSlackMessages  DeepWorkSlackMessage[]
 
   @@index([assignedInstructorId])

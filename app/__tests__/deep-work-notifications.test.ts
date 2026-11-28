@@ -8,6 +8,8 @@ jest.mock('@/db', () => ({
 import {
   appUrl,
   driftText,
+  matchSlackUser,
+  slackLookupEmail,
   onScreenShareStarted,
   onSessionJoined,
   onSummarySaved,
@@ -162,5 +164,34 @@ describe('session messages', () => {
     await onSummarySaved({ id: 's1', userId: 'user-1', slotKey: 'thu-18', plan: 'Resume' }, 'Did it', client as never);
     expect(client.deleteScheduledMessage).toHaveBeenCalledWith('D1', 'Q2');
     expect(client.postMessage).toHaveBeenCalledWith('D1', expect.stringContaining('Summary: Did it'));
+  });
+});
+
+describe('Slack email override', () => {
+  it('prefers the Slack email over the sign-in email', () => {
+    expect(slackLookupEmail({ email: 'gh@example.com', slackEmail: 'me@school.edu' })).toBe('me@school.edu');
+    expect(slackLookupEmail({ email: 'gh@example.com', slackEmail: null })).toBe('gh@example.com');
+    expect(slackLookupEmail({ email: null, slackEmail: '  ' })).toBeNull();
+  });
+
+  it('looks the student up with their Slack email when messaging', async () => {
+    const client = fakeClient();
+    db.user.findUnique.mockResolvedValue({ email: 'gh@example.com', slackEmail: 'me@school.edu', slackUserId: null });
+    await syncPreSessionReminders('user-1', ['tue-14'], new Date('2026-11-24T18:00:00Z'), client as never);
+    expect(client.lookupUserIdByEmail).toHaveBeenCalledWith('me@school.edu');
+  });
+
+  it('matchSlackUser saves the match, or clears it when not found', async () => {
+    const client = fakeClient();
+    db.user.findUnique.mockResolvedValue({ email: 'gh@example.com', slackEmail: 'me@school.edu' });
+    expect(await matchSlackUser('user-1', client as never)).toBe(true);
+    expect(db.user.update).toHaveBeenCalledWith({ where: { id: 'user-1' }, data: { slackUserId: 'U1' } });
+    client.lookupUserIdByEmail.mockResolvedValue(null);
+    expect(await matchSlackUser('user-1', client as never)).toBe(false);
+    expect(db.user.update).toHaveBeenLastCalledWith({ where: { id: 'user-1' }, data: { slackUserId: null } });
+  });
+
+  it('matchSlackUser returns null when Slack is off', async () => {
+    expect(await matchSlackUser('user-1', null)).toBeNull();
   });
 });
