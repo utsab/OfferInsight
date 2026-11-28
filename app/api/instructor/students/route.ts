@@ -38,6 +38,8 @@ export async function GET() {
           removedFromResumeBook: true,
           inactivityWarningCount: true,
           assignedInstructorId: true,
+          slackEmail: true,
+          slackUserId: true,
           mustBookSince: true,
           mustBookReason: true,
           bookFinalWarningSentAt: true,
@@ -202,6 +204,8 @@ export async function GET() {
           removedFromResumeBook: user.removedFromResumeBook,
           inactivityWarningCount: user.inactivityWarningCount,
           assignedInstructorId: user.assignedInstructorId,
+          slackEmail: user.slackEmail,
+          slackMatched: Boolean(user.slackUserId),
           effectiveInstructorId: roster.effectiveInstructorId(
             user.assignedInstructorId,
             user.monthlyMeeting?.instructorId ?? null

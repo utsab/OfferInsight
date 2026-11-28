@@ -1,31 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { matchSlackUser } from '@/app/lib/deep-work/notifications';
 import { studentIdForRequest } from '@/app/lib/deep-work/session-store';
-import { slackConfigured } from '@/app/lib/deep-work/slack';
-import { prisma } from '@/db';
-
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-async function payload(userId: string, matched?: boolean | null) {
-  const user = await prisma.user.findUniqueOrThrow({
-    where: { id: userId },
-    select: { email: true, slackEmail: true, slackUserId: true },
-  });
-  return {
-    signInEmail: user.email,
-    slackEmail: user.slackEmail,
-    slackConfigured: slackConfigured(),
-    /** true found in Slack, false not found, null unknown (Slack off, or not looked up yet) */
-    matched: matched !== undefined ? matched : user.slackUserId ? true : null,
-  };
-}
+import { saveSlackEmail, slackSettings } from '@/app/lib/deep-work/slack-settings';
 
 /** The student's Slack email setting for Deep Work reminders. */
 export async function GET(request: NextRequest) {
   try {
     const { userId, status, error } = await studentIdForRequest(request);
     if (!userId) return NextResponse.json({ error }, { status });
-    return NextResponse.json(await payload(userId));
+    return NextResponse.json(await slackSettings(userId));
   } catch (error) {
     console.error('Error loading Slack settings:', error);
     return NextResponse.json({ error: 'An error occurred' }, { status: 500 });
@@ -41,18 +23,9 @@ export async function PUT(request: NextRequest) {
     const { userId, status, error } = await studentIdForRequest(request);
     if (!userId) return NextResponse.json({ error }, { status });
     const body = await request.json().catch(() => null);
-    const raw = body?.slackEmail;
-    if (typeof raw !== 'string' || raw.length > 254) {
-      return NextResponse.json({ error: 'slackEmail must be a string.' }, { status: 400 });
-    }
-    const slackEmail = raw.trim().toLowerCase() || null;
-    if (slackEmail && !EMAIL.test(slackEmail)) {
-      return NextResponse.json({ error: 'That doesn’t look like an email address.' }, { status: 400 });
-    }
-    // Forget the old Slack match so the next message looks them up with the new email.
-    await prisma.user.update({ where: { id: userId }, data: { slackEmail, slackUserId: null } });
-    const matched = await matchSlackUser(userId);
-    return NextResponse.json(await payload(userId, matched));
+    const result = await saveSlackEmail(userId, body?.slackEmail);
+    if ('error' in result) return NextResponse.json({ error: result.error }, { status: 400 });
+    return NextResponse.json(result.settings);
   } catch (error) {
     console.error('Error saving Slack settings:', error);
     return NextResponse.json({ error: 'An error occurred' }, { status: 500 });
