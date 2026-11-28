@@ -5,7 +5,7 @@
  *
  * Messages:
  * - PRE_SESSION: 30 minutes before each slot (queued by the daily cron and on slot changes)
- * - SHARE_REMINDER: 5 minutes after joining, cancelled as soon as screen sharing starts
+ * - SHARE_REMINDER: 1 minute after joining, cancelled as soon as screen sharing starts
  * - drift nudge: sent right away when the 30-minute check finds them off their plan
  * - SUMMARY_NUDGE: 5 minutes after the session ends, cancelled when the summary is saved
  * - summary DM: their summary, sent when they save it
@@ -216,7 +216,7 @@ export async function syncPreSessionReminders(userId: string, slotKeys: readonly
 
 type JoinedSession = { id: string; userId: string; slotKey: string; scheduledStart: Date; scheduledEnd: Date; startedAt: Date };
 
-/** On first join: queue the 5-minute share reminder and the end-of-session summary nudge. */
+/** On first join: queue the 1-minute share reminder and the end-of-session summary nudge. */
 export async function onSessionJoined(session: JoinedSession, client = slackClient()) {
   await safely(
     'join messages',

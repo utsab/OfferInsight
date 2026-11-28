@@ -120,8 +120,8 @@ describe('shareReminderDelayMs', () => {
   };
   const at = (iso: string) => Date.parse(iso);
 
-  it('counts down to 5 minutes after joining', () => {
-    expect(shareReminderDelayMs(base, false, at('2026-11-27T03:02:00Z'))).toBe(180_000);
+  it('counts down to 1 minute after joining', () => {
+    expect(shareReminderDelayMs(base, false, at('2026-11-27T03:00:20Z'))).toBe(40_000);
     expect(shareReminderDelayMs(base, false, at('2026-11-27T03:09:00Z'))).toBe(0);
   });
 

@@ -129,7 +129,7 @@ describe('session messages', () => {
     startedAt: new Date('2026-11-27T01:55:00Z'),
   };
 
-  it('queues the share reminder 5 minutes after joining and the summary nudge 5 minutes after the end', async () => {
+  it('queues the share reminder 1 minute after joining and the summary nudge 5 minutes after the end', async () => {
     process.env.LIVEKIT_URL = 'wss://x';
     process.env.LIVEKIT_API_KEY = 'k';
     process.env.LIVEKIT_API_SECRET = 's';
@@ -137,7 +137,7 @@ describe('session messages', () => {
     db.user.findUnique.mockResolvedValue({ email: 'sam@example.com', slackUserId: 'U1' });
     await onSessionJoined(session, client as never);
     expect(client.scheduleMessage.mock.calls.map((c) => [c[1].slice(0, 20), (c[2] as Date).toISOString()])).toEqual([
-      ['You joined your Deep', '2026-11-27T02:00:00.000Z'],
+      ['You joined your Deep', '2026-11-27T01:56:00.000Z'],
       ['Your Deep Work sessi', '2026-11-27T04:05:00.000Z'],
     ]);
     delete process.env.LIVEKIT_API_KEY;
