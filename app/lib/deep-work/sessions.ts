@@ -28,8 +28,8 @@ export function sessionPhase(session: {
   return session.plan ? 'working' : 'planning';
 }
 
-/** Chime and Slack reminder if a student who must share still hasn't, this many minutes after joining. */
-export const SHARE_REMINDER_MINUTES = 1;
+/** Chime if a student who must share still hasn't, this long after joining. */
+export const SHARE_REMINDER_MINUTES = 5;
 
 /**
  * Milliseconds until the "you haven't shared yet" chime, or null when it doesn't apply:

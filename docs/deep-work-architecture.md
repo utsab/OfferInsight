@@ -152,7 +152,7 @@ A session nobody wraps up stays `WRAPPING_UP`. Step 4 (the Slack bot) will nudge
 - **Stopping early:** stopping before the first check locks the chat again until they reshare. The check schedule is kept.
 - **Always allowed:** End session and the summary step never need sharing.
 - **Closing the page:** the page sends a `stopped` beacon so the server knows sharing ended.
-- **Reminder chime:** if they still haven't shared 1 minute after joining, the page plays the beeping alarm once (`shareReminderDelayMs`).
+- **Reminder chime:** if they still haven't shared 5 minutes after joining, the page plays the beeping alarm once (`shareReminderDelayMs`).
 
 
 For local testing, `DEEP_WORK_SCREEN_CHECK_MINUTES=3` (ignored in production) shortens the interval, and frames come every interval ÷ 6.
@@ -168,7 +168,7 @@ The app doesn't poll every minute. Future messages are queued in Slack with `cha
 | Message | When | Queued by | Cancelled when |
 |---|---|---|---|
 | **Pre-session reminder** (`PRE_SESSION`) | 30 minutes before each slot | The daily cron (`/api/cron/deep-work-reminders`, 15:00 UTC) for sessions in the next 36 hours, and `PUT /schedule` when slots change | The student drops that slot |
-| **Share reminder** (`SHARE_REMINDER`) | 1 minute after joining, if not sharing | `POST /sessions/join` (only when LiveKit is set up) | Screen sharing starts (`POST /screen-share` with `started`) |
+| **Share reminder** (`SHARE_REMINDER`) | 5 minutes after joining, if not sharing | `POST /sessions/join` (only when LiveKit is set up) | Screen sharing starts (`POST /screen-share` with `started`) |
 | **Drift nudge** | Right away, when the 30-minute check finds them off their plan | `POST /screen-check` (first check only) | n/a, sent immediately |
 | **Summary nudge** (`SUMMARY_NUDGE`) | 5 minutes after the session's scheduled end | `POST /sessions/join` | The summary is saved (`POST /messages` in the summary phase) |
 | **Summary DM** | When the summary is saved | `POST /messages` | n/a, sent immediately |
