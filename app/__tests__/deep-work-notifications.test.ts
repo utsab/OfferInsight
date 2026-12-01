@@ -70,6 +70,9 @@ describe('message text', () => {
     expect(preSessionText('tue-14', new Date('2026-11-24T22:00:00Z'), 'https://x')).toMatch(
       /Tuesday 2-4 PM PT\) starts at 2:00\sPM, in 30 minutes.*https:\/\/x\/dashboard/
     );
+    expect(preSessionText('tue-14', new Date('2026-11-24T22:00:00Z'), 'https://x')).toContain(
+      "\nCan't make it? Skip or move this week's session before it starts: https://x/account#deep-work"
+    );
     expect(shareReminderText('s1', 'https://x')).toContain('https://x/deep-work/s1');
     expect(driftText('You seem to have drifted.', 's1', 'https://x')).toContain('You seem to have drifted.');
     expect(summaryText('practice', 'Resume', 'Did 2 bullets')).toBe(

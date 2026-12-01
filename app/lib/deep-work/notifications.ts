@@ -44,7 +44,8 @@ function pacificTime(date: Date): string {
 export function preSessionText(slotKey: string, start: Date, url = appUrl()): string {
   return (
     `Your Deep Work session (${sessionSlotLabel(slotKey)} PT) starts at ${pacificTime(start)}, in 30 minutes. ` +
-    `Joining opens 10 minutes before: ${url}/dashboard`
+    `Joining opens 10 minutes before: ${url}/dashboard\n` +
+    `Can't make it? Skip or move this week's session before it starts: ${url}/account#deep-work`
   );
 }
 
