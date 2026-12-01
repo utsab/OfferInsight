@@ -1,4 +1,5 @@
 import { AccessToken, TrackSource } from 'livekit-server-sdk';
+import { OBSERVER_IDENTITY_PREFIX } from '@/app/lib/deep-work/pod-chat-shared';
 
 export type LivekitConfig = { url: string; apiKey: string; apiSecret: string };
 
@@ -12,8 +13,10 @@ export function livekitConfig(env: NodeJS.ProcessEnv = process.env): LivekitConf
 }
 
 /**
- * A token that lets one student into their session's room and publish only a screen
- * share (no camera or microphone in v1). It expires 30 minutes after the session's end.
+ * A token that lets one student into their room (their pod's, or their session's own)
+ * and publish a screen share and their mic (no camera). They can subscribe to their
+ * partner's screen and audio.
+ * It expires 30 minutes after the session's end.
  */
 export async function createRoomToken(
   config: LivekitConfig,
@@ -32,7 +35,31 @@ export async function createRoomToken(
     canPublish: true,
     canSubscribe: true,
     canPublishData: false,
-    canPublishSources: [TrackSource.SCREEN_SHARE],
+    canPublishSources: [TrackSource.SCREEN_SHARE, TrackSource.MICROPHONE],
+  });
+  return token.toJwt();
+}
+
+/**
+ * A token for an instructor dropping in on a pod: they see the students' screens and can
+ * turn on their own mic. They can't share a screen or send data. Valid for 3 hours.
+ */
+export async function createObserverToken(
+  config: LivekitConfig,
+  params: { room: string; instructorId: string; name: string }
+): Promise<string> {
+  const token = new AccessToken(config.apiKey, config.apiSecret, {
+    identity: `${OBSERVER_IDENTITY_PREFIX}${params.instructorId}`,
+    name: params.name,
+    ttl: 3 * 60 * 60,
+  });
+  token.addGrant({
+    roomJoin: true,
+    room: params.room,
+    canPublish: true,
+    canSubscribe: true,
+    canPublishData: false,
+    canPublishSources: [TrackSource.MICROPHONE],
   });
   return token.toJwt();
 }

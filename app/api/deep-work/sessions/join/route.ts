@@ -9,6 +9,7 @@ import {
 } from '@/app/lib/deep-work/slots';
 import { livekitConfig } from '@/app/lib/deep-work/livekit';
 import { onSessionJoined } from '@/app/lib/deep-work/notifications';
+import { ensurePod } from '@/app/lib/deep-work/pods';
 import { loadDeepWorkSchedule } from '@/app/lib/deep-work/schedule-store';
 import { actionItemsForHost, notesSyncDue, syncMentoringNotes } from '@/app/lib/deep-work/action-items';
 import { openingMessage, PRACTICE_SLOT_KEY, roomNameForSession, type OpenerNotes } from '@/app/lib/deep-work/sessions';
@@ -65,6 +66,11 @@ async function findOrCreateSession(userId: string, user: JoiningUser, occ: Occur
   }
 }
 
+/** Pair the student now if the slot has started (best-effort: the room page retries). */
+async function pairNow(sessionId: string) {
+  await ensurePod(sessionId).catch((err) => console.error('Deep Work pairing at join failed:', err));
+}
+
 /**
  * Join the student's current Deep Work session (from 10 minutes before a slot starts
  * until it ends). Body `{ practice: true }` starts a practice session instead, only
@@ -99,6 +105,7 @@ export async function POST(request: NextRequest) {
           scheduledEnd: new Date(scheduledStart.getTime() + DEEP_WORK_SESSION_MINUTES * 60_000),
         }));
       await onSessionJoined(session);
+      await pairNow(session.id);
       syncNotesLater(userId, user, now);
       return NextResponse.json({ sessionId: session.id });
     }
@@ -119,6 +126,7 @@ export async function POST(request: NextRequest) {
     });
     // Queues the 5-minute share reminder and the summary nudge (once per session).
     await onSessionJoined(session);
+    await pairNow(session.id);
     syncNotesLater(userId, user, now);
     return NextResponse.json({ sessionId: session.id });
   } catch (error) {

@@ -31,6 +31,12 @@ export type DeepWorkHistoryEntry =
       practice: boolean;
       /** Start of the standing session this week's was moved from; null if not moved */
       movedFromStart: string | null;
+      /** The pod they worked in, for its chat log; null if they worked alone */
+      podId: string | null;
+      /** Partners' names in that pod */
+      partnerNames: string[];
+      /** An instructor removed them from the pod */
+      removedFromPod: boolean;
     }
   | {
       kind: 'absence';
@@ -94,6 +100,9 @@ export function buildInstructorDeepWorkView(input: {
     screenShareStartedAt: Date | null;
     /** Set when sharing first starts; tells older sessions (before screenShareStartedAt) that sharing happened */
     nextScreenCheckAt: Date | null;
+    podId?: string | null;
+    partnerNames?: string[];
+    podRemovedAt?: Date | null;
   }[];
   absences: { id: string; slotKey: string; occurrenceStart: Date; emailedAt: Date | null }[];
   overrides?: {
@@ -132,6 +141,9 @@ export function buildInstructorDeepWorkView(input: {
       : null,
     practice: !getDeepWorkSlot(s.slotKey),
     movedFromStart: movedFrom.get(s.scheduledStart.getTime()) ?? null,
+    podId: s.podId ?? null,
+    partnerNames: s.partnerNames ?? [],
+    removedFromPod: Boolean(s.podRemovedAt),
   }));
   const absences: DeepWorkHistoryEntry[] = input.absences.map((a) => ({
     kind: 'absence',

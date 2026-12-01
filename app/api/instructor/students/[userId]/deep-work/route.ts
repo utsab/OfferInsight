@@ -34,6 +34,9 @@ export async function GET(_request: NextRequest, context: { params: Promise<{ us
           startedAt: true,
           screenShareStartedAt: true,
           nextScreenCheckAt: true,
+          podId: true,
+          podRemovedAt: true,
+          pod: { select: { sessions: { select: { userId: true, user: { select: { name: true } } } } } },
         },
       }),
       prisma.deepWorkAbsence.findMany({
@@ -49,7 +52,15 @@ export async function GET(_request: NextRequest, context: { params: Promise<{ us
     ]);
 
     return NextResponse.json(
-      buildInstructorDeepWorkView({ slotKeys: signups.map((s) => s.slotKey), sessions, absences, overrides })
+      buildInstructorDeepWorkView({
+        slotKeys: signups.map((s) => s.slotKey),
+        sessions: sessions.map(({ pod, ...s }) => ({
+          ...s,
+          partnerNames: (pod?.sessions ?? []).filter((p) => p.userId !== userId).map((p) => p.user.name ?? 'Student'),
+        })),
+        absences,
+        overrides,
+      })
     );
   } catch (error) {
     console.error('Error fetching Deep Work for instructor:', error);

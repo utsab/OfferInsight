@@ -204,6 +204,64 @@ Each student card in the instructor **Users** tab has a **Deep Work** button. It
 6. **Marking attempts.** The host's JSON answer now includes `action_item_ids` (items the saved plan or summary works on; unknown ids are dropped) and `suggested_items`. The route saves `DeepWorkSession.planActionItemIds` and marks those items attempted (`attemptedAt`, `attemptedSessionId`, `attemptedNote`), never overwriting an earlier attempt.
 7. **Instructor checklist.** The panel lists the active items with a green check for attempted (and when and how) or an empty circle. Students never see the list itself.
 
+### 11. Partner pods (pairs)
+
+*Code: `app/lib/deep-work/pod-rules.ts` (the rules), `app/lib/deep-work/pods.ts` (applies them), `app/api/deep-work/sessions/[id]/pod/route.ts`, `components/deep-work-partner.tsx`*
+
+Students in the same slot occurrence are paired at random and work side by side in one LiveKit room per pod (`DeepWorkPod`, room `dwp-<podId>`). A pod is a pair, or a trio for the odd one out. Members are the sessions whose `podId` points at the pod. The AI host chat stays private to each student.
+
+1. **Before the start.** Joining opens 10 minutes early. Those students have no pod yet; the room page shows "You'll be paired when the session starts".
+2. **The start shuffle.** The room page calls `GET /sessions/[id]/pod` every 20 seconds, and the route calls `ensurePod` first. The first call at or after the start shuffles every `ACTIVE` session of that occurrence that has no pod into pairs, with the odd one out added to the last pair (`splitIntoPods`), and writes a `DeepWorkPairingRound` row so it runs once. Pairing runs in a transaction holding a Postgres advisory lock per occurrence, so two students can't take the same partner. No cron is involved.
+3. **Late joiners.** `POST /sessions/join` also calls `ensurePod`. A student joining after the start is put with a random student waiting alone. With nobody waiting, they get a pod of their own and wait.
+4. **Odd one out.** From 10 minutes after the start (`POD_TRIO_MERGE_MINUTES`, the same mark as Late), a student still alone is moved into a random pair whose members are both still in their session, and their empty pod is deleted. After that mark a late joiner joins someone alone, else a random pair; only when every pod is a trio do they wait in a new pod.
+5. **A partner leaves.** The student who is left stays in the pod alone. A pod that ever had two members is never "waiting", so nobody else is matched with them.
+6. **Practice sessions** pair with another practice session started in the last 2 hours, right away.
+
+**In the browser** (`components/deep-work-room.tsx`): once paired, the page stays connected to the pod's room for the whole session, sharing or not; before that it joins the session's own room `dw-<sessionId>` only while sharing, as before. The token route signs a token for whichever room the session is in now. The screen is captured with `createLocalScreenTracks`, outside any room, so when the student is paired or moved into a trio the page unpublishes the track, connects to the new room and publishes the same track without asking again. The share is published with a 360p, 3 fps simulcast layer. The partner's screen shows as a small tile, and the room uses adaptive streaming, so LiveKit sends that small layer until the student clicks the tile to enlarge it.
+
+**Notice.** The first time pods are on, the room page shows a notice that the partner sees your screen while you share. "Got it" sends `POST /sessions/[id]/pod` with `{ noticeSeen: true }`, which sets `User.podNoticeSeenAt`.
+
+Rules that don't change: sharing is still required for the first 30 minutes, which now also means the partner sees the screen. Screen checks still use frames from the student's own local track. Late, absences and Slack are still per student. Without the `LIVEKIT_*` env vars there are no pods.
+
+### 12. Pod chat and reports
+
+*Code: `app/lib/deep-work/pod-chat.ts`, `app/lib/deep-work/pod-chat-shared.ts`, `app/api/deep-work/sessions/[id]/pod/messages/route.ts`, `app/api/deep-work/sessions/[id]/pod/report/route.ts`, `app/api/instructor/pod-messages/[messageId]/route.ts`, `components/deep-work-pod-chat.tsx`*
+
+Once paired, the chat panel has two tabs: **AI host** (the private chat, unchanged) and **Pod** (chat with the partner). The AI host never sees pod chat.
+
+1. **Sending.** The student sends `POST /sessions/[id]/pod/messages` with `{ content }` (at most 1,000 characters). Pod chat isn't locked by the screen-share rule. The route saves a `DeepWorkPodMessage` row for the student's pod, then pushes it into the pod's LiveKit room with the server API (`RoomServiceClient.sendData`, topic `pod-chat`). Students' tokens keep `canPublishData: false`, so every message goes through the server and is saved.
+2. **Receiving.** The room page listens for `pod-chat` data packets and adds the message. It also reloads `GET /sessions/[id]/pod/messages` (the last 200) on its 20-second pod check, so a missed push shows up anyway. A red dot on the Pod tab marks a partner's new message while the student is on the AI host tab.
+3. **A new pod is a new chat.** When a student is moved into a trio, the Pod tab shows that pod's chat.
+4. **Reports.** The flag next to a partner's name or a partner's message opens a report form with an optional reason. `POST /sessions/[id]/pod/report` checks that the reported person is in the student's pod (and wrote the message), saves a `DeepWorkReport`, and posts an alert to `DEEP_WORK_REPORTS_SLACK_CHANNEL`: a channel id, or an instructor's Slack member id (`U…`) for a DM. Without that setting, or without `SLACK_BOT_TOKEN`, the report is only saved.
+5. **Removing a message.** `DELETE /api/instructor/pod-messages/[messageId]` (not read-only instructors) sets `deletedAt` and `deletedBy` and pushes a `removed` event, so partners see "Message removed by an instructor". The instructor Rooms view will call it.
+
+The first-join notice tells students that instructors can read pod chat, and the Pod tab says so under the message box.
+
+### 13. Pod audio
+
+*Code: `components/deep-work-room.tsx` (mic, remote audio, hide), `components/deep-work-partner.tsx` (controls), `app/lib/deep-work/livekit.ts` (token)*
+
+- The token now allows `MICROPHONE` as well as `SCREEN_SHARE`. Still no camera and no data publishing.
+- The mic is off when a student joins. The **Unmute / Mute mic** button only shows once they're paired, and the mic is only published into a pod room, never the solo room. Turning it on asks the browser for the mic (echo cancellation, noise suppression and auto gain on). The first time, a dismissible hint suggests headphones (`localStorage` key `dw-headphone-hint-seen`).
+- If the student wanted the mic on, it comes back on after a reconnect. Leaving the room or ending the session stops the mic track so the browser's mic light goes off.
+- Partner audio is on by default: each remote audio track is attached to a hidden `<audio>` element. If the browser blocks autoplay, an "audio paused, click to hear them" banner calls `room.startAudio()`.
+- **Mute room** sets every partner's mic volume to 0 for this student only; partners aren't told.
+- A green ring on your mic button and a "Talking" label next to a partner's name come from LiveKit's active speaker events. A mic icon shows next to a partner whose mic is on.
+- **Hide** (eye icon on a partner): this student stops subscribing to that partner's screen and mic, and the partner's pod chat messages show as "Hidden message from …". It's local only, remembered per session in `localStorage` (`dw-hidden-<sessionId>`), and "Show again" undoes it. Use the report flag for anything an instructor should see.
+
+### 14. Instructor Rooms view
+
+*Code: `app/lib/deep-work/rooms.ts`, `app/api/instructor/deep-work/rooms/route.ts`, `app/api/instructor/deep-work/pods/[podId]/route.ts` (chat log), `.../observe/route.ts` (drop-in token), `.../members/[userId]/route.ts` (mute, remove), `app/instructor/dashboard/components/RoomsTab.tsx`, `ObserverRoom.tsx`, `PodChatLog.tsx`*
+
+- **Rooms tab** on the instructor dashboard (`?tab=rooms`), refreshed every 15 seconds. It lists every pod with a student still in the session. For each student it shows Not connected, Sharing / Not sharing, Mic on, Late, Session ended and Removed from pod. Live state comes from LiveKit's `listParticipants`. If LiveKit can't be reached, those badges are left off.
+- **Drop in** opens a watch view: every student's screen (click to enlarge), live pod chat, and an optional mic for the instructor. The token's identity starts with `instructor-` and its name is "Instructor (display name)". It can publish only `MICROPHONE` and can't send data. Students see "An instructor dropped in" on their partner card; the instructor isn't shown as a partner tile, but students hear them. Read-only instructors can drop in too.
+- **Talking to students**: in the drop-in view, "Talk to the students" turns on the instructor's mic, and a message box writes to the pod chat (`POST /api/instructor/deep-work/pods/[podId]/messages`). Instructor messages are saved with `userId` set to the `instructor-<id>` identity, no `sessionId`, and `authorName` "Instructor (display name)". Students see them highlighted in the Pod tab, with no report flag, and can reply even if they're waiting alone. Students' "Mute room" doesn't silence an instructor. Any instructor can talk and write.
+- **Mute** calls `mutePublishedTrack` on the student's mic. The student's page turns the mic off and says "An instructor muted your mic". They can unmute again.
+- **Remove from pod** sets `DeepWorkSession.podRemovedAt` and `podRemovedBy`, keeping `podId` for the record, and removes them from the LiveKit room. Their page reloads the pod and moves them to their own room, with the message "An instructor moved you to work on your own". From then on they're never paired again that session (`ensurePod` skips them), pod chat is closed for them, and they count as gone in pairing: their partner sees "Left the session" and stays alone, the same as when a partner leaves.
+- **Chat log**: the whole pod chat, including the text of removed messages (greyed, with who removed them). Instructors who can edit get a remove button. It opens from the Rooms tab, from a report, and from the "Pod chat" link on each session in a student's Deep Work panel. That panel also shows the session's partner.
+- **Reports**: the 20 newest student reports, with the reported message and reason, and whether the Slack alert went out.
+- Mute, remove and message removal need an instructor who can edit student data (`canInstructorMutateUserData`). Read-only instructors can watch and read.
+
 ## One-week skips and moves
 
 Students can skip a single upcoming session, or move it to another open slot in the same Monday-to-Sunday week (Pacific), from the account page. Standing picks don't change. Each change is a `DeepWorkOverride` row keyed by the original occurrence start (`newSlotKey`/`newStart` null for a skip). `effectiveOccurrences` in `app/lib/deep-work/slots.ts` applies them, and everything that reads the schedule goes through it: joining, the Slack pre-session and no-show messages, the absence cron (a skip is still logged as an absence once the session ends, without the email; a move counts at its new time), and the instructor Deep Work panel (skips, moves, and "moved from" tags; Late is measured from the moved start). Changes close when the session starts. Changing standing picks deletes upcoming overrides of dropped slots.

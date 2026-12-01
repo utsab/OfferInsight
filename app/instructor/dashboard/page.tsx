@@ -2,15 +2,17 @@
 
 import { Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { Users, Calendar } from 'lucide-react';
+import { Users, Calendar, Video } from 'lucide-react';
 import UsersTab from './components/UsersTab';
 import CalendarTab from './components/CalendarTab';
+import RoomsTab from './components/RoomsTab';
 
-type InstructorTab = 'users' | 'calendar';
+type InstructorTab = 'users' | 'calendar' | 'rooms';
 
 function InstructorDashboardInner() {
   const searchParams = useSearchParams();
-  const activeTab: InstructorTab = searchParams.get('tab') === 'calendar' ? 'calendar' : 'users';
+  const tabParam = searchParams.get('tab');
+  const activeTab: InstructorTab = tabParam === 'calendar' || tabParam === 'rooms' ? tabParam : 'users';
 
   function setActiveTab(tab: InstructorTab) {
     const url = new URL(window.location.href);
@@ -43,7 +45,7 @@ function InstructorDashboardInner() {
               <button
                 type="button"
                 onClick={() => setActiveTab('calendar')}
-                className={`main-tab-btn flex-1 py-3 sm:py-4 px-3 sm:px-6 text-center font-semibold transition-colors whitespace-nowrap ${
+                className={`main-tab-btn flex-1 py-3 sm:py-4 px-3 sm:px-6 text-center font-semibold border-r border-gray-200 transition-colors whitespace-nowrap ${
                   activeTab === 'calendar'
                     ? 'bg-electric-blue text-white'
                     : 'text-gray-400 hover:text-gray-900 hover:bg-gray-100'
@@ -52,12 +54,25 @@ function InstructorDashboardInner() {
                 <Calendar className="inline mr-1 sm:mr-2 w-4 h-4 sm:w-5 sm:h-5" />
                 Calendar
               </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('rooms')}
+                className={`main-tab-btn flex-1 py-3 sm:py-4 px-3 sm:px-6 text-center font-semibold transition-colors whitespace-nowrap ${
+                  activeTab === 'rooms'
+                    ? 'bg-electric-blue text-white'
+                    : 'text-gray-400 hover:text-gray-900 hover:bg-gray-100'
+                }`}
+              >
+                <Video className="inline mr-1 sm:mr-2 w-4 h-4 sm:w-5 sm:h-5" />
+                Rooms
+              </button>
             </div>
           </div>
         </section>
 
         {activeTab === 'users' && <UsersTab />}
         {activeTab === 'calendar' && <CalendarTab />}
+        {activeTab === 'rooms' && <RoomsTab />}
       </div>
     </div>
   );

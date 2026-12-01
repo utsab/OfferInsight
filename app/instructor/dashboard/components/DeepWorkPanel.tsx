@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import type { DeepWorkHistoryEntry, InstructorDeepWorkView } from '@/app/lib/deep-work/instructor-view';
 import { DEEP_WORK_TIMEZONE } from '@/app/lib/deep-work/slots';
 import MentoringNotesPanel from './MentoringNotesPanel';
+import PodChatLog from './PodChatLog';
 
 /** "Mon, Nov 30, 7:00 PM PST" */
 function formatSessionDate(iso: string): string {
@@ -62,6 +63,7 @@ function SessionBadges({ entry }: { entry: Extract<DeepWorkHistoryEntry, { kind:
 export default function DeepWorkPanel({ userId }: { userId: string }) {
   const [data, setData] = useState<InstructorDeepWorkView | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [logPod, setLogPod] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -162,12 +164,26 @@ export default function DeepWorkPanel({ userId }: { userId: string }) {
                   <dd className="text-gray-900 whitespace-pre-wrap">{entry.plan || <span className="text-gray-400">Not captured</span>}</dd>
                   <dt className="text-gray-500">Summary</dt>
                   <dd className="text-gray-900 whitespace-pre-wrap">{entry.summary || <span className="text-gray-400">Not captured</span>}</dd>
+                  {entry.podId && (
+                    <>
+                      <dt className="text-gray-500">Partner</dt>
+                      <dd className="text-gray-900">
+                        {entry.partnerNames.length ? entry.partnerNames.join(', ') : <span className="text-gray-400">Nobody joined</span>}
+                        {entry.removedFromPod && <span className="text-gray-500"> (removed from pod by an instructor)</span>}
+                        {' · '}
+                        <button type="button" onClick={() => setLogPod(entry.podId)} className="font-semibold text-electric-blue">
+                          Pod chat
+                        </button>
+                      </dd>
+                    </>
+                  )}
                 </dl>
               )}
             </li>
           ))}
         </ul>
       )}
+      {logPod && <PodChatLog podId={logPod} onClose={() => setLogPod(null)} />}
     </div>
   );
 }

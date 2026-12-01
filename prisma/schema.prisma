@@ -106,6 +106,8 @@ model User {
   /// Why the last read failed, shown to the instructor; null when it worked
   mentoringNotesError    String?
   monthlyActionItems     MonthlyActionItem[]
+  /// When the student clicked "Got it" on the Deep Work partner notice (their partner sees their screen)
+  podNoticeSeenAt        DateTime?
 
   @@index([assignedInstructorId])
 }
@@ -320,6 +322,13 @@ model DeepWorkSession {
   planActionItemIds  String[]              @default([])
   /// When the host suggested working on a notes action item instead (at most once per session)
   planNudgedAt       DateTime?
+  /// The pod (pair or trio) this session works in; null before pairing or when alone in the slot
+  podId          String?
+  pod            DeepWorkPod?          @relation(fields: [podId], references: [id], onDelete: SetNull)
+  /// An instructor removed the student from their pod; they finish the session solo (podId is kept for the record)
+  podRemovedAt   DateTime?
+  /// Username of the instructor who removed them
+  podRemovedBy   String?
   messages       DeepWorkMessage[]
   screenChecks   DeepWorkScreenCheck[]
   createdAt      DateTime              @default(now())
@@ -327,6 +336,71 @@ model DeepWorkSession {
 
   @@unique([userId, scheduledStart])
   @@index([userId, status])
+  @@index([slotKey, scheduledStart])
+}
+
+/// A pair (or trio) of students working side by side in one LiveKit room for one slot occurrence.
+/// Members are the sessions pointing at it; a member who leaves early still points at it.
+model DeepWorkPod {
+  id             String            @id @default(cuid())
+  /// Slot key of the occurrence, or "practice"
+  slotKey        String
+  /// Start of the slot occurrence (for practice pods, when the pod was made)
+  scheduledStart DateTime
+  /// LiveKit room name, dwp-<id>
+  livekitRoom    String
+  sessions       DeepWorkSession[]
+  messages       DeepWorkPodMessage[]
+  createdAt      DateTime          @default(now())
+
+  @@index([slotKey, scheduledStart])
+}
+
+/// A pod chat message between partners. Instructors can read these and remove them.
+model DeepWorkPodMessage {
+  id        String      @id @default(cuid())
+  podId     String
+  pod       DeepWorkPod @relation(fields: [podId], references: [id], onDelete: Cascade)
+  /// The author's session and user. For an instructor who dropped in: no session, and
+  /// userId is their LiveKit identity ("instructor-<instructorId>")
+  sessionId String?
+  userId    String
+  /// Display name stored for instructor messages (students' names come from User)
+  authorName String?
+  content   String      @db.Text
+  createdAt DateTime    @default(now())
+  /// Set when an instructor removed the message; students then see "Message removed"
+  deletedAt DateTime?
+  /// Username of the instructor who removed it
+  deletedBy String?
+
+  @@index([podId, createdAt])
+}
+
+/// A student reported their partner, or one of their partner's pod chat messages.
+model DeepWorkReport {
+  id             String    @id @default(cuid())
+  podId          String
+  reporterUserId String
+  reportedUserId String
+  /// The reported pod chat message, if the report is about one
+  messageId      String?
+  reason         String?   @db.Text
+  createdAt      DateTime  @default(now())
+  /// When the Slack alert to instructors went out; null if Slack is off or it failed
+  slackSentAt    DateTime?
+
+  @@index([createdAt])
+}
+
+/// Marks that the start-of-session shuffle ran for one slot occurrence, so it runs once.
+model DeepWorkPairingRound {
+  id             String   @id @default(cuid())
+  slotKey        String
+  scheduledStart DateTime
+  pairedAt       DateTime @default(now())
+
+  @@unique([slotKey, scheduledStart])
 }
 
 /// One chat message between a student and the AI host in a Deep Work session.
