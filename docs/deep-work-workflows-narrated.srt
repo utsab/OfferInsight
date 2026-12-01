@@ -1,0 +1,208 @@
+1
+00:00:00,000 --> 00:00:13,313
+This video walks through the five key Deep Work workflows on the system diagram: picking slots, joining, chatting with the AI host, sharing the screen, and ending a session.
+
+2
+00:00:13,313 --> 00:00:27,913
+Each walkthrough follows the diagram from left to right. Browser boxes are blue, API route boxes are teal, and data and services are purple (Postgres), amber (Claude) and pink (LiveKit).
+
+3
+00:00:27,913 --> 00:00:37,913
+Diagram: Account page → GET/PUT /schedule → Postgres (DeepWorkSlotSignup)
+
+4
+00:00:37,913 --> 00:00:48,975
+The student opens the Account page (/account#deep-work). DeepWorkScheduler calls GET /api/deep-work/schedule to load their current picks.
+
+5
+00:00:48,975 --> 00:00:58,100
+The route (app/api/deep-work/schedule/route.ts) reads the student's DeepWorkSlotSignup rows from Postgres.
+
+6
+00:00:58,100 --> 00:01:09,900
+It returns them in weekly order, along with the next upcoming session. That calculation, nextDeepWorkSession in slots.ts, handles daylight saving.
+
+7
+00:01:09,900 --> 00:01:20,800
+The student picks exactly 2 of the 6 fixed slots and clicks Save, which sends PUT /schedule with { slotKeys: ["mon-19", "thu-18"] }.
+
+8
+00:01:20,800 --> 00:01:33,900
+The route checks the pick with validateSlotSelection: exactly 2 distinct slots that exist. A bad pick gets a 400, and an instructor's ?userId= gets a 403.
+
+9
+00:01:33,900 --> 00:01:44,150
+In one transaction it deletes the old rows and inserts the new ones. Picks repeat every week until the student changes them.
+
+10
+00:01:44,150 --> 00:01:51,963
+The route answers with the same schedule shape, which now points at Monday's session.
+
+11
+00:01:51,963 --> 00:02:01,963
+The slot list itself lives in code, not in Postgres, so adding or moving a slot is a one-line edit to DEEP_WORK_SLOTS.
+
+12
+00:02:01,963 --> 00:02:13,363
+Diagram: Overview tab → GET /schedule; Overview tab → POST /sessions/join → Postgres (DeepWorkSession, DeepWorkMessage)
+
+13
+00:02:13,363 --> 00:02:28,175
+Overview tab renders DeepWorkCard, which calls GET /schedule, the same route as workflow 1. It shows the student's slots and next session, or an amber "pick your sessions" prompt if they have none.
+
+14
+00:02:28,175 --> 00:02:43,238
+Every 30 seconds the card checks canJoinNow: is the time between joinOpensIso (10 minutes before the start) and the session's end? Once it is, the button changes from "Change sessions" to Join session.
+
+15
+00:02:43,238 --> 00:02:56,113
+Clicking Join sends POST /api/deep-work/sessions/join. The route recomputes the open session from the student's slots, so the server never trusts the browser's clock.
+
+16
+00:02:56,113 --> 00:03:03,425
+Outside a join window it answers 409, and nothing is written to the database.
+
+17
+00:03:03,425 --> 00:03:14,550
+Inside the window, it looks up the DeepWorkSession row for this student and this occurrence, which is unique on userId and scheduledStart.
+
+18
+00:03:14,550 --> 00:03:26,550
+No row yet: it creates one with status ACTIVE, a LiveKit room name dw-<sessionId>, and the host's opening DeepWorkMessage.
+
+19
+00:03:26,550 --> 00:03:42,950
+A row exists (a refresh or a second tab): it reuses it, so a student has one session per slot per week. If two tabs create at the same instant, the unique key rejects one, and that tab reads the winner's row.
+
+20
+00:03:42,950 --> 00:03:52,013
+The route returns { sessionId }, and the browser navigates to the Session room at /deep-work/<sessionId>.
+
+21
+00:03:52,013 --> 00:04:05,825
+With DEEP_WORK_PRACTICE_MODE=true (outside production only), the card also offers "Start practice session". It sends { practice: true }, which creates a 2-hour session starting now.
+
+22
+00:04:05,825 --> 00:04:17,925
+Diagram: Session room → GET /sessions/[id] and POST /sessions/[id]/messages → Claude API, and → Postgres
+
+23
+00:04:17,925 --> 00:04:27,925
+Session room (components/deep-work-room.tsx) loads the session and its chat through GET /api/deep-work/sessions/[id].
+
+24
+00:04:27,925 --> 00:04:40,863
+Every session route first checks that the session belongs to the signed-in student (findOwnSession in session-store.ts), and refuses the instructor ?userId= parameter.
+
+25
+00:04:40,863 --> 00:04:52,925
+The student types a message, which sends POST /sessions/[id]/messages. The route saves it as a STUDENT row, then reads the whole chat back from Postgres.
+
+26
+00:04:52,925 --> 00:05:06,613
+It works out the session's phase from the row (sessionPhase in sessions.ts). planning: ACTIVE with no plan yet. working: ACTIVE with a plan. summary: WRAPPING_UP. done: COMPLETED.
+
+27
+00:05:06,613 --> 00:05:23,313
+It makes one Claude API call (runHostTurn in ai-host.ts). The request has a fixed system prompt, the full chat, and a system note at the end with the phase rules, the student's name, the time left and the saved plan.
+
+28
+00:05:23,313 --> 00:05:38,013
+Claude must answer in JSON: { reply, plan, summary }. In planning, if the student gave a concrete plan, Claude returns it in plan. If not, Claude asks one clarifying question.
+
+29
+00:05:38,013 --> 00:05:47,013
+In working, Claude answers briefly and fills plan only if the student changes their plan.
+
+30
+00:05:47,013 --> 00:05:58,013
+The route saves the reply as an AI message and the plan to DeepWorkSession.plan, in one transaction.
+
+31
+00:05:58,013 --> 00:06:08,450
+It returns the updated session and chat, the same payload as GET /sessions/[id]. The page pins the plan at the top of the chat.
+
+32
+00:06:08,450 --> 00:06:25,888
+If the Claude call fails, the student's message stays saved and the route answers 502 so the page can show an error. If Claude declines, the server-side fallback retries on another model. Anything still unusable gets a safe fallback reply.
+
+33
+00:06:25,888 --> 00:06:34,888
+No AI process sits in the LiveKit room. The host is stateless: each turn is rebuilt from the database.
+
+34
+00:06:34,888 --> 00:06:45,488
+Diagram: Session room → POST /sessions/[id]/token; Session room → LiveKit Cloud (the arrow along the bottom)
+
+35
+00:06:45,488 --> 00:06:52,488
+The student clicks Share screen, which sends POST /sessions/[id]/token.
+
+36
+00:06:52,488 --> 00:07:08,800
+The route checks that the session is the student's and hasn't ended. It then signs a LiveKit access token on our server (createRoomToken) with LIVEKIT_API_KEY and LIVEKIT_API_SECRET. This makes no network call to LiveKit.
+
+37
+00:07:08,800 --> 00:07:22,113
+The token lets the student into room dw-<sessionId> only, lets them publish only a screen share (no camera or mic), and expires 30 minutes after the session's scheduled end.
+
+38
+00:07:22,113 --> 00:07:28,863
+The route answers with the signed token and the LiveKit project URL.
+
+39
+00:07:28,863 --> 00:07:39,063
+The browser uses livekit-client to connect to LiveKit Cloud with that token, and publishes the screen over WebRTC.
+
+40
+00:07:39,063 --> 00:07:50,000
+The video goes straight from the browser to LiveKit, never through our server, and nothing is recorded. The page shows a local preview.
+
+41
+00:07:50,000 --> 00:08:04,563
+If the student cancels the picker or uses the browser's own "Stop sharing" bar, the page leaves the room. Without the LIVEKIT_* env vars the token route answers 503 and the room runs chat-only.
+
+42
+00:08:04,563 --> 00:08:12,938
+Coming later: step 3 (screen checks) will take a still frame from this track every 30 minutes.
+
+43
+00:08:12,938 --> 00:08:26,738
+Diagram: Session room → POST /sessions/[id]/end → Postgres; then Session room → POST /sessions/[id]/messages → Claude API → Postgres
+
+44
+00:08:26,738 --> 00:08:42,300
+A session starts to end in one of two ways: the student clicks End session, or the page's timer reaches the scheduled end and calls the same route on its own. Either way the page sends POST /sessions/[id]/end.
+
+45
+00:08:42,300 --> 00:08:53,300
+The route (end/route.ts) switches the session from ACTIVE to WRAPPING_UP and sets wrapUpAt. It uses a conditional update.
+
+46
+00:08:53,300 --> 00:09:03,300
+So if two tabs press End, only one of them gets count: 1, and only that one posts the host's wrap-up question.
+
+47
+00:09:03,300 --> 00:09:13,300
+That question (wrapUpMessage) quotes the saved plan and asks what got done.
+
+48
+00:09:13,300 --> 00:09:25,300
+The student answers in the chat, which goes through POST /messages exactly as in workflow 3, now in the summary phase.
+
+49
+00:09:25,300 --> 00:09:37,300
+When Claude returns a summary, the route saves it and marks the session COMPLETED with endedAt.
+
+50
+00:09:37,300 --> 00:09:50,175
+The page shows the summary under the plan, disconnects any screen share, and closes the chat with a "Back to dashboard" link. Later messages to the session get a 409.
+
+51
+00:09:50,175 --> 00:09:59,863
+A session nobody wraps up stays WRAPPING_UP. Step 4 (the Slack bot) will nudge students who haven't sent a summary.
+
+52
+00:09:59,863 --> 00:10:13,550
+That is the whole loop: pick 2 weekly slots, join inside the window, plan with the AI host, share your screen straight to LiveKit, and wrap up with a summary saved to the session.
+

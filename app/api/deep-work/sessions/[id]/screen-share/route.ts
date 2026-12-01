@@ -42,7 +42,10 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
           : next.getTime() < now.getTime()
             ? new Date(now.getTime() + timing.frameIntervalMs)
             : next;
-      await prisma.deepWorkSession.update({ where: { id }, data: { screenShareOn: true, nextScreenCheckAt } });
+      await prisma.deepWorkSession.update({
+        where: { id },
+        data: { screenShareOn: true, nextScreenCheckAt, ...(session.screenShareStartedAt ? {} : { screenShareStartedAt: now }) },
+      });
       await onScreenShareStarted(id);
     } else if (action === 'stopped') {
       await prisma.deepWorkSession.update({ where: { id }, data: { screenShareOn: false } });

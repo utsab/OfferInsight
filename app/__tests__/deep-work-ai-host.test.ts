@@ -39,6 +39,8 @@ describe('parseHostResponse', () => {
       reply: 'Go for it.',
       plan: 'Send 5 applications',
       summary: null,
+      actionItemIds: [],
+      suggestedItems: false,
     });
   });
 
@@ -54,7 +56,48 @@ describe('runHostTurn', () => {
     const create = jest.fn().mockResolvedValue(textResponse('{"reply":"Nice.","plan":"","summary":"Sent 4 of 5."}'));
     const api = { beta: { messages: { create } } } as never;
     const turn = await runHostTurn({ ...ctx, phase: 'summary' }, api);
-    expect(turn).toEqual({ reply: 'Nice.', plan: null, summary: 'Sent 4 of 5.' });
+    expect(turn).toEqual({ reply: 'Nice.', plan: null, summary: 'Sent 4 of 5.', actionItemIds: [], suggestedItems: false });
     expect(create.mock.calls[0][0].messages.at(-1).content).toContain('Phase: SUMMARY');
+  });
+});
+
+describe('action items', () => {
+  const items = [
+    { id: 'i1', text: 'Watch the video on finding an issue', attempted: false },
+    { id: 'i2', text: 'Explore the Discord community', attempted: true },
+  ];
+
+  it('lists open and already-attempted items and asks for the plan check while planning', () => {
+    const note = phaseNote({ ...ctx, actionItems: items });
+    expect(note).toContain('compare it with the open action items');
+    expect(note).toContain('"• "');
+    expect(note).toMatch(/Open:\n- \[i1\] Watch the video/);
+    expect(note).toMatch(/Already worked on in earlier sessions:\n- \[i2\] Explore/);
+  });
+
+  it('does not suggest twice', () => {
+    const note = phaseNote({ ...ctx, actionItems: items, itemsSuggested: true });
+    expect(note).toContain('already suggested');
+    expect(note).not.toContain('compare it with the open action items');
+  });
+
+  it('skips the plan check when every item was attempted, and asks for ids in the summary', () => {
+    const allDone = items.map((i) => ({ ...i, attempted: true }));
+    expect(phaseNote({ ...ctx, actionItems: allDone })).not.toContain('compare it with');
+    expect(phaseNote({ ...ctx, phase: 'summary', actionItems: items })).toContain('worked on this session');
+  });
+
+  it('leaves the note unchanged without items', () => {
+    expect(phaseNote(ctx)).not.toContain('Action items');
+  });
+
+  it('keeps only known item ids and reads suggested_items', () => {
+    const turn = parseHostResponse(
+      textResponse('{"reply":"Try one:\\n• Watch","plan":"","summary":"","action_item_ids":["i1","bogus","i1"],"suggested_items":true}'),
+      new Set(['i1', 'i2'])
+    );
+    expect(turn.actionItemIds).toEqual(['i1']);
+    expect(turn.suggestedItems).toBe(true);
+    expect(turn.reply).toBe('Try one:\n• Watch');
   });
 });

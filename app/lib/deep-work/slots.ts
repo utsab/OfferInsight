@@ -5,6 +5,7 @@
  */
 import { DAY_LABELS } from '@/app/lib/calendar/constants';
 import { getZonedParts, zonedWallTimeToUtc } from '@/app/lib/calendar/slots';
+import type { WeekChange } from '@/app/lib/deep-work/overrides';
 
 export const DEEP_WORK_TIMEZONE = 'America/Los_Angeles';
 export const DEEP_WORK_SESSION_MINUTES = 120;
@@ -46,9 +47,10 @@ export function canJoinNow(
 /** The session the student can join right now, or null outside every join window. */
 export function joinableDeepWorkSession(
   slotKeys: readonly string[],
-  now = new Date()
+  now = new Date(),
+  overrides: readonly DeepWorkOverrideRow[] = []
 ): NextDeepWorkSession | null {
-  const next = nextDeepWorkSession(slotKeys, now);
+  const next = nextDeepWorkSession(slotKeys, now, overrides);
   return next && canJoinNow(next, now) ? next : null;
 }
 
@@ -136,6 +138,81 @@ export function lastEndedSlotStart(slot: DeepWorkSlot, now = new Date()): Date {
   return nextSlotStart(slot, new Date(now.getTime() - 7 * 24 * 60 * MINUTE_MS));
 }
 
+/** A DeepWorkOverride row; newSlotKey/newStart are null for a skip. */
+export type DeepWorkOverrideRow = {
+  originalSlotKey: string;
+  originalStart: Date;
+  newSlotKey: string | null;
+  newStart: Date | null;
+};
+
+export type Occurrence = {
+  slotKey: string;
+  start: Date;
+  end: Date;
+  /** Set when this week's session was moved here from another slot */
+  movedFrom: { slotKey: string; start: Date } | null;
+};
+
+/** Every occurrence of the slot starting in [from, to). */
+export function slotOccurrences(slot: DeepWorkSlot, from: Date, to: Date): Date[] {
+  const starts: Date[] = [];
+  // nextSlotStart returns the first occurrence that hasn't ended; shift so it's the first starting at or after `from`.
+  let start = nextSlotStart(slot, new Date(from.getTime() + SESSION_MS - 1));
+  while (start.getTime() < to.getTime()) {
+    starts.push(start);
+    start = nextSlotStart(slot, new Date(start.getTime() + SESSION_MS + 1));
+  }
+  return starts;
+}
+
+/** Standing occurrences for the picked slots, starting in [from, to). */
+export function standingOccurrences(slotKeys: readonly string[], from: Date, to: Date): { slotKey: string; start: Date }[] {
+  const result: { slotKey: string; start: Date }[] = [];
+  for (const key of slotKeys) {
+    const slot = getDeepWorkSlot(key);
+    if (!slot) continue;
+    for (const start of slotOccurrences(slot, from, to)) result.push({ slotKey: key, start });
+  }
+  return result.sort((a, b) => a.start.getTime() - b.start.getTime());
+}
+
+/**
+ * The sessions the student is actually expected at, starting in [from, to): standing ones
+ * minus skipped and moved-away weeks, plus moved-in ones.
+ */
+export function effectiveOccurrences(
+  slotKeys: readonly string[],
+  overrides: readonly DeepWorkOverrideRow[],
+  from: Date,
+  to: Date
+): Occurrence[] {
+  const overridden = new Set(overrides.map((o) => o.originalStart.getTime()));
+  const result: Occurrence[] = [];
+  const seen = new Set<number>();
+  const add = (occ: Occurrence) => {
+    if (seen.has(occ.start.getTime())) return;
+    seen.add(occ.start.getTime());
+    result.push(occ);
+  };
+  for (const occ of standingOccurrences(slotKeys, from, to)) {
+    if (overridden.has(occ.start.getTime())) continue;
+    add({ ...occ, end: new Date(occ.start.getTime() + SESSION_MS), movedFrom: null });
+  }
+  for (const o of overrides) {
+    if (!o.newSlotKey || !o.newStart) continue;
+    if (!slotKeys.includes(o.originalSlotKey)) continue; // standing pick was dropped since
+    if (o.newStart.getTime() < from.getTime() || o.newStart.getTime() >= to.getTime()) continue;
+    add({
+      slotKey: o.newSlotKey,
+      start: o.newStart,
+      end: new Date(o.newStart.getTime() + SESSION_MS),
+      movedFrom: { slotKey: o.originalSlotKey, start: o.originalStart },
+    });
+  }
+  return result.sort((a, b) => a.start.getTime() - b.start.getTime());
+}
+
 export type NextDeepWorkSession = {
   slotKey: string;
   startIso: string;
@@ -146,28 +223,33 @@ export type NextDeepWorkSession = {
   inProgress: boolean;
   /** e.g. "Monday, November 30 at 7:00 PM PST" */
   label: string;
+  /** Set when this week's session was moved here from another of the student's slots */
+  movedFromSlotKey: string | null;
 };
 
-/** The earliest current-or-upcoming session among the student's slots. */
+/**
+ * The earliest current-or-upcoming session among the student's slots, after this week's
+ * skips and moves.
+ */
 export function nextDeepWorkSession(
   slotKeys: readonly string[],
-  now = new Date()
+  now = new Date(),
+  overrides: readonly DeepWorkOverrideRow[] = []
 ): NextDeepWorkSession | null {
-  let best: { slot: DeepWorkSlot; start: Date } | null = null;
-  for (const key of slotKeys) {
-    const slot = getDeepWorkSlot(key);
-    if (!slot) continue;
-    const start = nextSlotStart(slot, now);
-    if (!best || start < best.start) best = { slot, start };
-  }
-  if (!best) return null;
-  const end = new Date(best.start.getTime() + SESSION_MS);
+  // Moves stay within a week, so two weeks ahead always reaches the next session.
+  const next = effectiveOccurrences(
+    slotKeys,
+    overrides,
+    new Date(now.getTime() - SESSION_MS),
+    new Date(now.getTime() + 15 * 24 * 60 * MINUTE_MS)
+  ).find((occ) => occ.end.getTime() > now.getTime());
+  if (!next) return null;
   return {
-    slotKey: best.slot.key,
-    startIso: best.start.toISOString(),
-    endIso: end.toISOString(),
-    joinOpensIso: new Date(best.start.getTime() - JOIN_EARLY_MS).toISOString(),
-    inProgress: best.start.getTime() <= now.getTime(),
+    slotKey: next.slotKey,
+    startIso: next.start.toISOString(),
+    endIso: next.end.toISOString(),
+    joinOpensIso: new Date(next.start.getTime() - JOIN_EARLY_MS).toISOString(),
+    inProgress: next.start.getTime() <= now.getTime(),
     label: new Intl.DateTimeFormat('en-US', {
       timeZone: DEEP_WORK_TIMEZONE,
       weekday: 'long',
@@ -176,7 +258,8 @@ export function nextDeepWorkSession(
       hour: 'numeric',
       minute: '2-digit',
       timeZoneName: 'short',
-    }).format(best.start),
+    }).format(next.start),
+    movedFromSlotKey: next.movedFrom?.slotKey ?? null,
   };
 }
 
@@ -187,6 +270,8 @@ export type DeepWorkSchedule = {
   nextSession: NextDeepWorkSession | null;
   /** Dev-only: a "Start practice session" button is offered (see practiceModeEnabled) */
   practiceMode: boolean;
+  /** This week's and next week's sessions with their skip/move state (see overrides.ts) */
+  weekChanges: WeekChange[];
 };
 
 /**
@@ -199,13 +284,16 @@ export function practiceModeEnabled(env: NodeJS.ProcessEnv = process.env): boole
 
 export function deepWorkSchedulePayload(
   slotKeys: readonly string[],
-  now = new Date()
+  now = new Date(),
+  overrides: readonly DeepWorkOverrideRow[] = [],
+  weekChanges: WeekChange[] = []
 ): DeepWorkSchedule {
   const sorted = sortSlotKeys(slotKeys);
   return {
     slotKeys: sorted,
     timezone: DEEP_WORK_TIMEZONE,
-    nextSession: nextDeepWorkSession(sorted, now),
+    nextSession: nextDeepWorkSession(sorted, now, overrides),
     practiceMode: practiceModeEnabled(),
+    weekChanges,
   };
 }

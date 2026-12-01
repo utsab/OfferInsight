@@ -58,6 +58,24 @@ describe('host messages', () => {
     expect(text).toMatch(/until 8:00\sPM PT/);
   });
 
+  it('celebrates attempted action items and links the notes', () => {
+    const text = openingMessage('Sam Lee', new Date('2026-11-27T04:00:00Z'), false, {
+      url: 'https://docs.google.com/document/d/abc/edit',
+      attemptedItems: ['Watch the video', 'Explore the Discord'],
+    });
+    expect(text).toContain('✓ Watch the video\n✓ Explore the Discord');
+    expect(text).toContain('Nice work!');
+    expect(text).toContain('reread your monthly meeting notes to decide what to work on next: https://docs.google.com/document/d/abc/edit');
+    expect(text).toMatch(/What do you plan to get done/);
+  });
+
+  it('links the notes without a celebration when nothing was attempted yet', () => {
+    const text = openingMessage('Sam', new Date(), true, { url: 'https://docs.google.com/document/d/abc', attemptedItems: [] });
+    expect(text).not.toContain('Nice work');
+    expect(text).toContain('Share screen');
+    expect(text).toContain('https://docs.google.com/document/d/abc');
+  });
+
   it('greets without a name', () => {
     expect(openingMessage(null, new Date())).toMatch(/^Hi! /);
     expect(firstName('   ')).toBeNull();

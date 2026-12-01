@@ -143,15 +143,18 @@ describe('POST /screen-share', () => {
     await screenShare(post('screen-share', { action: 'started' }), params);
     const data = db.deepWorkSession.update.mock.calls[0][0].data;
     expect(data.screenShareOn).toBe(true);
+    expect(data.screenShareStartedAt).toBeInstanceOf(Date);
     expect(data.nextScreenCheckAt.toISOString()).toBe('2026-11-27T04:00:00.000Z');
     expect(onScreenShareStarted).toHaveBeenCalledWith('s1');
   });
 
   it('keeps a pending check after a refresh', async () => {
     const pending = new Date('2026-11-27T03:40:00Z');
-    db.deepWorkSession.findUnique.mockResolvedValue(row({ screenShareOn: false, nextScreenCheckAt: pending }));
+    db.deepWorkSession.findUnique.mockResolvedValue(row({ screenShareOn: false, nextScreenCheckAt: pending, screenShareStartedAt: new Date('2026-11-27T03:10:00Z') }));
     await screenShare(post('screen-share', { action: 'started' }), params);
     expect(db.deepWorkSession.update.mock.calls[0][0].data.nextScreenCheckAt).toBe(pending);
+    // The first share time stays as it was
+    expect(db.deepWorkSession.update.mock.calls[0][0].data).not.toHaveProperty('screenShareStartedAt');
   });
 
   it('gives an overdue check one frame interval instead of skipping it', async () => {

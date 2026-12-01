@@ -91,6 +91,7 @@ export default function DeepWorkCard({ instructorViewUserId }: { instructorViewU
                 <p className="text-sm text-gray-600 mt-1">
                   {schedule.nextSession.inProgress ? 'In progress now: ' : 'Next session: '}
                   <span className="font-medium text-gray-900">{schedule.nextSession.label}</span>
+                  {schedule.nextSession.movedFromSlotKey && <span className="text-gray-500"> (moved this week)</span>}
                 </p>
               )}
               {joinError && <p className="text-sm text-red-700 mt-1">{joinError}</p>}
@@ -133,7 +134,7 @@ export default function DeepWorkCard({ instructorViewUserId }: { instructorViewU
               href="/account#deep-work"
               className="inline-flex items-center justify-center px-4 py-2 text-sm font-semibold rounded-lg bg-electric-blue text-white hover:opacity-90 transition-opacity"
             >
-              {hasSlots ? 'Change sessions' : 'Pick sessions'}
+              {hasSlots ? 'Change or skip' : 'Pick sessions'}
             </Link>
           )}
         </div>

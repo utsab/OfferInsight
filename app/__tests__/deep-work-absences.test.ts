@@ -1,5 +1,6 @@
 jest.mock('@/db', () => ({
   prisma: {
+    deepWorkOverride: { findMany: jest.fn(() => Promise.resolve([])) },
     deepWorkSlotSignup: { findMany: jest.fn() },
     deepWorkSession: { findUnique: jest.fn() },
     deepWorkAbsence: { findUnique: jest.fn(), create: jest.fn(), update: jest.fn() },
@@ -21,6 +22,7 @@ const db = prisma as unknown as {
   deepWorkSession: { findUnique: jest.Mock };
   deepWorkAbsence: Record<'findUnique' | 'create' | 'update', jest.Mock>;
   user: { findUnique: jest.Mock };
+  deepWorkOverride: { findMany: jest.Mock };
 };
 
 // Tuesday 2026-12-01, 05:10 UTC = Monday Nov 30, 9:10 PM PST (10 minutes after the Monday 7-9 PM slot)
@@ -113,5 +115,43 @@ describe('GET /api/cron/deep-work-absences', () => {
   it('requires the cron secret', async () => {
     const res = await GET(new NextRequest('http://localhost/api/cron/deep-work-absences'));
     expect(res.status).toBe(401);
+  });
+});
+
+describe('absences with one-week changes', () => {
+  const TUE_START = new Date('2026-12-01T22:00:00Z');
+  const afterTue = new Date('2026-12-02T00:10:00Z');
+
+  it('still counts a skipped week, flagged as skipped', () => {
+    const skips = new Map([['user-1', [{ originalSlotKey: 'mon-19', originalStart: MON_START, newSlotKey: null, newStart: null }]]]);
+    expect(recentlyEndedOccurrences([signup()], NOW, undefined, skips)).toEqual([
+      { userId: 'user-1', slotKey: 'mon-19', start: MON_START, end: new Date('2026-12-01T05:00:00Z'), skipped: true },
+    ]);
+  });
+
+  it('counts a moved week at its new time, and not at the old one', () => {
+    const moves = new Map([
+      ['user-1', [{ originalSlotKey: 'mon-19', originalStart: MON_START, newSlotKey: 'tue-14', newStart: TUE_START }]],
+    ]);
+    expect(recentlyEndedOccurrences([signup()], NOW, undefined, moves)).toEqual([]);
+    expect(recentlyEndedOccurrences([signup()], afterTue, undefined, moves)).toEqual([
+      { userId: 'user-1', slotKey: 'tue-14', start: TUE_START, end: new Date('2026-12-02T00:00:00Z') },
+    ]);
+  });
+
+  it('the cron logs a skipped week as an absence without emailing', async () => {
+    jest.useFakeTimers({ now: NOW });
+    process.env.CRON_SECRET = 'secret';
+    db.deepWorkSlotSignup.findMany.mockResolvedValue([signup()]);
+    db.deepWorkOverride.findMany.mockResolvedValueOnce([
+      { userId: 'user-1', originalSlotKey: 'mon-19', originalStart: MON_START, newSlotKey: null, newStart: null },
+    ]);
+    const body = await (
+      await GET(new NextRequest('http://localhost/api/cron/deep-work-absences', { headers: { authorization: 'Bearer secret' } }))
+    ).json();
+    expect(body.results).toEqual([expect.objectContaining({ status: 'logged (skipped), not emailed' })]);
+    expect(db.deepWorkAbsence.create).toHaveBeenCalledWith({ data: { userId: 'user-1', slotKey: 'mon-19', occurrenceStart: MON_START } });
+    expect(sendEmail).not.toHaveBeenCalled();
+    jest.useRealTimers();
   });
 });

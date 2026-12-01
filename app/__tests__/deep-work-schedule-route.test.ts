@@ -1,5 +1,6 @@
 jest.mock('@/db', () => ({
   prisma: {
+    deepWorkOverride: { findMany: jest.fn(() => Promise.resolve([])), deleteMany: jest.fn() },
     deepWorkSlotSignup: { findMany: jest.fn(), deleteMany: jest.fn(), createMany: jest.fn() },
     $transaction: jest.fn((ops: Promise<unknown>[]) => Promise.all(ops)),
   },

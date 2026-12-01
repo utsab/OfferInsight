@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { actionItemsForHost, markItemsAttempted } from '@/app/lib/deep-work/action-items';
 import { anthropicConfigured, runHostTurn } from '@/app/lib/deep-work/ai-host';
 import { onSummarySaved } from '@/app/lib/deep-work/notifications';
 import { findOwnSession, isShareRequired, sessionPayload, studentIdForRequest } from '@/app/lib/deep-work/session-store';
@@ -37,13 +38,14 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
     const content = (body.content as string).trim();
     await prisma.deepWorkMessage.create({ data: { sessionId: id, role: 'STUDENT', content } });
 
-    const [history, user] = await Promise.all([
+    const [history, user, actionItems] = await Promise.all([
       prisma.deepWorkMessage.findMany({
         where: { sessionId: id },
         orderBy: { createdAt: 'asc' },
         select: { role: true, content: true },
       }),
       prisma.user.findUnique({ where: { id: userId }, select: { name: true } }),
+      actionItemsForHost(userId),
     ]);
 
     let turn;
@@ -54,6 +56,8 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
         sessionLabel: sessionSlotLabel(session.slotKey),
         plan: session.plan,
         scheduledEnd: session.scheduledEnd,
+        actionItems,
+        itemsSuggested: Boolean(session.planNudgedAt),
         history,
       });
     } catch (aiError) {
@@ -64,19 +68,35 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
       );
     }
 
-    const updates =
-      phase === 'summary'
+    const now = new Date();
+    const updates = {
+      ...(phase === 'summary'
         ? turn.summary
-          ? { summary: turn.summary, status: 'COMPLETED' as const, endedAt: new Date() }
-          : null
+          ? { summary: turn.summary, status: 'COMPLETED' as const, endedAt: now }
+          : {}
         : turn.plan
-          ? { plan: turn.plan }
-          : null;
+          ? { plan: turn.plan, planActionItemIds: turn.actionItemIds }
+          : {}),
+      // The host suggests notes action items at most once per session.
+      ...(turn.suggestedItems && !turn.plan && !session.planNudgedAt ? { planNudgedAt: now } : {}),
+    };
 
     await prisma.$transaction([
       prisma.deepWorkMessage.create({ data: { sessionId: id, role: 'AI', content: turn.reply } }),
-      ...(updates ? [prisma.deepWorkSession.update({ where: { id }, data: updates })] : []),
+      ...(Object.keys(updates).length ? [prisma.deepWorkSession.update({ where: { id }, data: updates })] : []),
     ]);
+
+    // A plan or summary that works on a notes action item marks it attempted.
+    const savedText = phase === 'summary' ? turn.summary : turn.plan;
+    if (savedText && turn.actionItemIds.length) {
+      await markItemsAttempted({
+        userId,
+        sessionId: id,
+        itemIds: turn.actionItemIds,
+        note: `${phase === 'summary' ? 'Session summary' : 'Session plan'}: ${savedText}`,
+        now,
+      });
+    }
 
     if (phase === 'summary' && turn.summary) {
       await onSummarySaved(session, turn.summary);

@@ -13,6 +13,7 @@ import {
   type DeepWorkSchedule,
 } from '@/app/lib/deep-work/slots';
 import { DAY_LABELS } from '@/app/lib/calendar/constants';
+import DeepWorkWeekChanges from '@/components/deep-work-week-changes';
 
 /** "Monday 7-9 PM and Thursday 6-8 PM" */
 export function slotListLabel(slotKeys: string[]): string {
@@ -145,6 +146,7 @@ export default function DeepWorkScheduler() {
             <div className="mt-1.5 text-gray-900">
               {schedule.nextSession.inProgress ? 'In progress now: ' : 'Next session: '}
               <span className="font-semibold">{schedule.nextSession.label}</span>
+              {schedule.nextSession.movedFromSlotKey && <span className="text-gray-500"> (moved this week)</span>}
             </div>
           )}
         </div>
@@ -154,6 +156,10 @@ export default function DeepWorkScheduler() {
             You haven&apos;t picked your {DEEP_WORK_SLOTS_PER_WEEK} weekly Deep Work sessions yet.
           </div>
         )
+      )}
+
+      {!loading && !open && schedule && saved.length > 0 && (
+        <DeepWorkWeekChanges schedule={schedule} onUpdate={setSchedule} />
       )}
 
       {!loading && !open && !error && (

@@ -14,7 +14,8 @@
 import { Prisma } from '@prisma/client';
 import { livekitConfig } from '@/app/lib/deep-work/livekit';
 import { sessionSlotLabel, shareReminderMinutes } from '@/app/lib/deep-work/sessions';
-import { getDeepWorkSlot, nextSlotStart } from '@/app/lib/deep-work/slots';
+import { overrideWhere } from '@/app/lib/deep-work/overrides';
+import { DEEP_WORK_SESSION_MINUTES, effectiveOccurrences, type DeepWorkOverrideRow } from '@/app/lib/deep-work/slots';
 import { SlackClient, slackClient } from '@/app/lib/deep-work/slack';
 import { prisma } from '@/db';
 
@@ -78,27 +79,25 @@ export function summaryText(slotKey: string, plan: string | null, summary: strin
 }
 
 /**
- * Slot occurrences whose 30-minute reminder should be queued now: the reminder time is
- * still at least a minute away and the session starts within the horizon.
+ * Sessions whose 30-minute reminder should be queued now (after one-week skips and moves):
+ * the reminder time is still at least a minute away and the session starts within the horizon.
  */
 export function upcomingReminderOccurrences(
   slotKeys: readonly string[],
   now = new Date(),
-  horizonHours = REMINDER_HORIZON_HOURS
+  horizonHours = REMINDER_HORIZON_HOURS,
+  overrides: readonly DeepWorkOverrideRow[] = []
 ): { slotKey: string; start: Date; postAt: Date }[] {
-  const horizon = now.getTime() + horizonHours * 3_600_000;
-  const result: { slotKey: string; start: Date; postAt: Date }[] = [];
-  for (const key of slotKeys) {
-    const slot = getDeepWorkSlot(key);
-    if (!slot) continue;
-    // Start looking after the reminder window so a session about to start isn't picked.
-    const start = nextSlotStart(slot, new Date(now.getTime() + (PRE_SESSION_REMINDER_MINUTES + 1) * 60_000));
-    const postAt = new Date(start.getTime() - PRE_SESSION_REMINDER_MINUTES * 60_000);
-    if (start.getTime() <= horizon && postAt.getTime() > now.getTime() + 60_000) {
-      result.push({ slotKey: key, start, postAt });
-    }
-  }
-  return result;
+  // Start looking after the reminder window so a session about to start isn't picked.
+  const from = new Date(now.getTime() + (PRE_SESSION_REMINDER_MINUTES + 1) * 60_000);
+  const to = new Date(now.getTime() + horizonHours * 3_600_000 + 1);
+  return effectiveOccurrences(slotKeys, overrides, from, to)
+    .map((occ) => ({
+      slotKey: occ.slotKey,
+      start: occ.start,
+      postAt: new Date(occ.start.getTime() - PRE_SESSION_REMINDER_MINUTES * 60_000),
+    }))
+    .filter((occ) => occ.postAt.getTime() > now.getTime() + 60_000);
 }
 
 // ---- Slack plumbing ----
@@ -155,10 +154,15 @@ async function queue(
   client: SlackClient,
   params: { userId: string; kind: Kind; slotKey: string; occurrenceStart: Date; sessionId?: string; text: string; postAt: Date }
 ) {
-  const exists = await prisma.deepWorkSlackMessage.findUnique({
-    where: { userId_kind_occurrenceStart: { userId: params.userId, kind: params.kind, occurrenceStart: params.occurrenceStart } },
-  });
-  if (exists) return;
+  const key = { userId_kind_occurrenceStart: { userId: params.userId, kind: params.kind, occurrenceStart: params.occurrenceStart } };
+  const exists = await prisma.deepWorkSlackMessage.findUnique({ where: key });
+  if (exists) {
+    // A reminder cancelled by a schedule change (skip, then undo) can be queued again. Others
+    // stay cancelled: those were cancelled because the student joined, shared or summarized.
+    const requeue = Boolean(exists.cancelledAt) && (params.kind === 'PRE_SESSION' || params.kind === 'NO_SHOW');
+    if (!requeue) return;
+    await prisma.deepWorkSlackMessage.delete({ where: key });
+  }
   const channel = await dmChannelFor(client, params.userId);
   if (!channel) return;
   const slackMessageId = await client.scheduleMessage(channel, params.text, params.postAt);
@@ -204,14 +208,35 @@ async function sendNow(client: SlackClient, userId: string, text: string) {
 
 /**
  * Queue the 30-minute reminder and the 5-minute "you haven't joined" nudge for the student's
- * upcoming slots, and cancel both for slots they dropped.
+ * upcoming sessions, and cancel both for sessions they dropped, skipped or moved away from.
+ * Loads the student's one-week skips/moves unless they're passed in.
  */
-export async function syncPreSessionReminders(userId: string, slotKeys: readonly string[], now = new Date(), client = slackClient()) {
+export async function syncPreSessionReminders(
+  userId: string,
+  slotKeys: readonly string[],
+  now = new Date(),
+  client = slackClient(),
+  overrides?: readonly DeepWorkOverrideRow[]
+) {
   await safely(
     'pre-session reminders',
     async (c) => {
-      await cancel(c, { userId, kind: { in: ['PRE_SESSION', 'NO_SHOW'] }, slotKey: { notIn: [...slotKeys] } });
-      for (const occ of upcomingReminderOccurrences(slotKeys, now)) {
+      const changes =
+        overrides ??
+        (await prisma.deepWorkOverride.findMany({
+          where: { userId, ...overrideWhere(now) },
+          select: { originalSlotKey: true, originalStart: true, newSlotKey: true, newStart: true },
+        }));
+      // Every session still expected, from ones running now (their no-show nudge may be pending)
+      // to past the horizon (anything queued so far starts before then).
+      const keep = effectiveOccurrences(
+        slotKeys,
+        changes,
+        new Date(now.getTime() - DEEP_WORK_SESSION_MINUTES * 60_000),
+        new Date(now.getTime() + (REMINDER_HORIZON_HOURS + 2) * 3_600_000)
+      ).map((occ) => occ.start);
+      await cancel(c, { userId, kind: { in: ['PRE_SESSION', 'NO_SHOW'] }, occurrenceStart: { notIn: keep } });
+      for (const occ of upcomingReminderOccurrences(slotKeys, now, REMINDER_HORIZON_HOURS, changes)) {
         await queue(c, {
           userId,
           kind: 'PRE_SESSION',

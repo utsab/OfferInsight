@@ -96,6 +96,16 @@ model User {
   slackEmail             String?
   deepWorkSlackMessages  DeepWorkSlackMessage[]
   deepWorkAbsences       DeepWorkAbsence[]
+  deepWorkOverrides      DeepWorkOverride[]
+  /// Google Doc with this student's monthly 1:1 notes; must be shared "anyone with the link can view"
+  mentoringNotesUrl      String?
+  /// Last time the app read the notes doc (successfully or not)
+  mentoringNotesSyncedAt DateTime?
+  /// Hash of the two newest notes entries last turned into action items; null forces a re-extract
+  mentoringNotesHash     String?
+  /// Why the last read failed, shown to the instructor; null when it worked
+  mentoringNotesError    String?
+  monthlyActionItems     MonthlyActionItem[]
 
   @@index([assignedInstructorId])
 }
@@ -298,12 +308,18 @@ model DeepWorkSession {
   livekitRoom    String
   /// True while the student's browser is publishing a screen share
   screenShareOn      Boolean               @default(false)
+  /// When the student first started sharing their screen this session; null if they never did
+  screenShareStartedAt DateTime?
   /// When the next screen check is due; set when sharing first starts, so a refresh can't skip one
   nextScreenCheckAt  DateTime?
   /// An on-track check asked "keep tracking or turn sharing off?" and the student hasn't answered
   pendingShareChoice Boolean               @default(false)
   /// Result of the first screen check (the 30-minute mark): true on track, false drifted, null not checked yet
   firstCheckOnTrack  Boolean?
+  /// Ids of the MonthlyActionItems the saved plan works on
+  planActionItemIds  String[]              @default([])
+  /// When the host suggested working on a notes action item instead (at most once per session)
+  planNudgedAt       DateTime?
   messages       DeepWorkMessage[]
   screenChecks   DeepWorkScreenCheck[]
   createdAt      DateTime              @default(now())
@@ -376,6 +392,48 @@ model DeepWorkAbsence {
   createdAt       DateTime  @default(now())
 
   @@unique([userId, occurrenceStart])
+}
+
+/// A task for the student, pulled by Claude from the two newest entries of their monthly 1:1 notes doc.
+/// Only instructors see this list; the AI host uses it to suggest what to work on.
+model MonthlyActionItem {
+  id                 String    @id @default(cuid())
+  userId             String
+  user               User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  text               String
+  /// Date of the notes entry it came from
+  sourceMeetingDate  DateTime
+  /// Order within the notes
+  position           Int       @default(0)
+  /// False once it is no longer in the two newest notes entries (kept for history)
+  active             Boolean   @default(true)
+  /// When a Deep Work session first worked on it; null = not attempted yet
+  attemptedAt        DateTime?
+  attemptedSessionId String?
+  /// One line on how we know, e.g. "Session summary: watched the video and picked an issue"
+  attemptedNote      String?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  @@index([userId, active])
+}
+
+/// A one-week change to a standing slot: skip that occurrence, or move it to another slot the
+/// same week. The standing picks (DeepWorkSlotSignup) don't change.
+model DeepWorkOverride {
+  id              String    @id @default(cuid())
+  userId          String
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// The standing slot and occurrence being changed
+  originalSlotKey String
+  originalStart   DateTime
+  /// The slot and start it moved to; both null when the week is skipped
+  newSlotKey      String?
+  newStart        DateTime?
+  createdAt       DateTime  @default(now())
+
+  @@unique([userId, originalStart])
+  @@index([userId, newStart])
 }
 
 enum DeepWorkSlackMessageKind {

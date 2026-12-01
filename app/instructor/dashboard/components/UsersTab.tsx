@@ -8,6 +8,7 @@ import { DEFAULT_AVAILABILITY_TIMEZONE } from '@/app/lib/calendar/constants';
 import type { CrossPartnershipProgressRow } from '@/app/lib/open-source-criteria-progress';
 import type { StatusColor } from '@/app/lib/student-status';
 import FilterDropdown, { type FilterOption } from './FilterDropdown';
+import DeepWorkPanel from './DeepWorkPanel';
 
 interface UserData {
   id: string;
@@ -263,6 +264,7 @@ export default function UsersTab() {
     () => new Set()
   );
   const [sharedProgressErrors, setSharedProgressErrors] = useState<Record<string, string>>({});
+  const [expandedDeepWorkIds, setExpandedDeepWorkIds] = useState<Set<string>>(() => new Set());
   const [cancelConfirmUser, setCancelConfirmUser] = useState<UserData | null>(null);
   const [cancelEmailStudent, setCancelEmailStudent] = useState(true);
 
@@ -347,6 +349,15 @@ export default function UsersTab() {
 
   function instructorLabelFor(id: string | null | undefined): string {
     return instructors.find((i) => i.id === id)?.label ?? 'None';
+  }
+
+  function toggleDeepWork(userId: string) {
+    setExpandedDeepWorkIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(userId)) next.delete(userId);
+      else next.add(userId);
+      return next;
+    });
   }
 
   async function toggleSharedProgress(userId: string) {
@@ -706,6 +717,7 @@ export default function UsersTab() {
           const sharedProgressRows = sharedProgressByUser[user.id];
           const sharedProgressLoading = sharedProgressLoadingIds.has(user.id);
           const sharedProgressError = sharedProgressErrors[user.id];
+          const deepWorkExpanded = expandedDeepWorkIds.has(user.id);
 
           return (
             <div
@@ -992,7 +1004,20 @@ export default function UsersTab() {
                 </div>
               </div>
 
-              <div className="shrink-0 ml-auto self-start">
+              <div className="shrink-0 ml-auto self-start flex flex-col items-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => toggleDeepWork(user.id)}
+                  aria-expanded={deepWorkExpanded}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-sm font-semibold transition-colors ${
+                    deepWorkExpanded
+                      ? 'border-electric-blue bg-blue-50 text-electric-blue'
+                      : 'border-gray-300 bg-white text-gray-700 hover:border-electric-blue hover:text-electric-blue'
+                  }`}
+                >
+                  Deep Work
+                  {deepWorkExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                </button>
                 <button
                   type="button"
                   onClick={() => toggleSharedProgress(user.id)}
@@ -1012,6 +1037,15 @@ export default function UsersTab() {
                 </button>
               </div>
             </div>
+
+            {deepWorkExpanded && (
+              <div className="mt-4 border-t border-gray-200 pt-4">
+                <p className="text-xs text-gray-500 mb-3">
+                  Deep Work attendance, whether they shared their screen, each session&apos;s plan and summary, and the 30-minute screen check result.
+                </p>
+                <DeepWorkPanel userId={user.id} />
+              </div>
+            )}
 
             {sharedProgressExpanded && (
               <div className="mt-4 border-t border-gray-200 pt-4">

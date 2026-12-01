@@ -6,6 +6,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import type { DeepWorkMessageRole, DeepWorkPhase } from '@/app/lib/deep-work/sessions';
 import { pacificClockTime } from '@/app/lib/deep-work/sessions';
+import type { HostActionItem } from '@/app/lib/deep-work/action-items';
 
 export const DEEP_WORK_AI_MODEL = 'claude-opus-5-5';
 
@@ -13,12 +14,14 @@ const SYSTEM_PROMPT = `You host Deep Work sessions for OfferInsight, a program t
 
 How you talk:
 - Warm, direct, and brief: one to three short sentences. The student is here to work, not to chat with you.
-- Plain text only, no markdown, no lists.
+- Plain text only, no markdown and no lists, except the "• " bullet lines a phase note may ask for.
 - Never do the student's work for them in this chat (no writing their cover letters or solving their LeetCode problems). You can point them in a direction in a sentence.
 
 Every request ends with a system note telling you the session's phase. Follow it.
 
-You always answer with JSON: "reply" is the message the student sees. "plan" and "summary" are how you save things to the session record; use an empty string when you are not saving anything this turn.`;
+Some students have action items from their monthly mentoring meeting; the phase note lists them by id when they do. Their mentor set these as the student's priorities.
+
+You always answer with JSON: "reply" is the message the student sees. "plan" and "summary" are how you save things to the session record; use an empty string when you are not saving anything this turn. "action_item_ids" lists the ids of action items that the plan you are saving, or the summary you are saving, works on; use [] otherwise. "suggested_items" is true only on the turn where you suggest action items instead of saving the plan.`;
 
 const PHASE_INSTRUCTIONS: Record<Exclude<DeepWorkPhase, 'done'>, string> = {
   planning:
@@ -29,14 +32,22 @@ const PHASE_INSTRUCTIONS: Record<Exclude<DeepWorkPhase, 'done'>, string> = {
     'Phase: SUMMARY. The session is ending and you asked how it went. If their message says what they got done (even "not much, I got stuck on X" counts), save a one to three sentence summary in "summary", comparing it with the plan when there was one, and reply with a short, specific closing line. If they did not answer the question, ask once more and leave "summary" empty. Leave "plan" empty.',
 };
 
+/** Added to the planning note when the student has open action items. */
+const PLAN_CHECK_WITH_SUGGESTION =
+  'Before saving a concrete plan, compare it with the open action items. If it works on one or more of them, save the plan and list their ids in "action_item_ids". If none of them supports the plan, do not save it yet: warmly say their notes have open items they could work on instead, list one or two of them (the most doable in the time left) each on its own line starting with "• ", ask whether they want to switch or keep their plan, and set "suggested_items" to true. This is a suggestion, not a requirement.';
+const PLAN_CHECK_ALREADY_SUGGESTED =
+  'You already suggested action items this session. Do not suggest them again: if the student keeps their own plan, save it and give a short go-ahead. If they pick an action item, save that as the plan with its id in "action_item_ids".';
+
 const OUTPUT_SCHEMA = {
   type: 'object',
   properties: {
     reply: { type: 'string' },
     plan: { type: 'string' },
     summary: { type: 'string' },
+    action_item_ids: { type: 'array', items: { type: 'string' } },
+    suggested_items: { type: 'boolean' },
   },
-  required: ['reply', 'plan', 'summary'],
+  required: ['reply', 'plan', 'summary', 'action_item_ids', 'suggested_items'],
   additionalProperties: false,
 } as const;
 
@@ -46,6 +57,10 @@ export type HostTurn = {
   plan: string | null;
   /** Set when this turn captured the end-of-session summary */
   summary: string | null;
+  /** Action items (only ids from the context) the saved plan or summary works on */
+  actionItemIds: string[];
+  /** This turn suggested action items instead of saving the plan */
+  suggestedItems: boolean;
 };
 
 export type HostContext = {
@@ -54,6 +69,10 @@ export type HostContext = {
   sessionLabel: string;
   plan: string | null;
   scheduledEnd: Date;
+  /** The student's monthly action items; empty when they have no notes linked */
+  actionItems?: HostActionItem[];
+  /** The host already suggested action items this session */
+  itemsSuggested?: boolean;
   /** Full chat so far, oldest first, ending with the student's new message */
   history: { role: DeepWorkMessageRole; content: string }[];
   now?: Date;
@@ -71,7 +90,25 @@ export function phaseNote(ctx: HostContext): string {
     `Session: ${ctx.sessionLabel}, ends at ${pacificClockTime(ctx.scheduledEnd)} PT (${minutesLeft} minutes left).`,
     ctx.plan ? `Saved plan: "${ctx.plan}".` : 'No plan saved yet.',
   ];
-  return `${PHASE_INSTRUCTIONS[ctx.phase]}\n\n${facts.join(' ')}`;
+  const items = ctx.actionItems ?? [];
+  const open = items.filter((i) => !i.attempted);
+  const done = items.filter((i) => i.attempted);
+  const parts = [PHASE_INSTRUCTIONS[ctx.phase]];
+  if (ctx.phase === 'planning' && open.length > 0) {
+    parts.push(ctx.itemsSuggested ? PLAN_CHECK_ALREADY_SUGGESTED : PLAN_CHECK_WITH_SUGGESTION);
+  } else if (ctx.phase === 'working' && items.length > 0) {
+    parts.push('If you save a new plan, list the ids of any action items it works on in "action_item_ids".');
+  } else if (ctx.phase === 'summary' && items.length > 0) {
+    parts.push('When you save the summary, list the ids of any action items they worked on this session, finished or not, in "action_item_ids".');
+  }
+  parts.push(facts.join(' '));
+  if (items.length > 0) {
+    const list = (xs: HostActionItem[]) => (xs.length ? xs.map((i) => `- [${i.id}] ${i.text}`).join('\n') : '(none)');
+    parts.push(
+      `Action items from the student's latest mentoring notes.\nOpen:\n${list(open)}\nAlready worked on in earlier sessions:\n${list(done)}`
+    );
+  }
+  return parts.join('\n\n');
 }
 
 /** The Messages API request body for one host turn. */
@@ -102,22 +139,39 @@ export function buildHostRequest(ctx: HostContext): Anthropic.Beta.MessageCreate
 }
 
 /** Reads Claude's JSON answer; anything unusable becomes a safe fallback reply. */
-export function parseHostResponse(response: Pick<Anthropic.Beta.BetaMessage, 'content' | 'stop_reason'>): HostTurn {
-  if (response.stop_reason === 'refusal') {
-    return { reply: FALLBACK_REPLY, plan: null, summary: null };
-  }
+export function parseHostResponse(
+  response: Pick<Anthropic.Beta.BetaMessage, 'content' | 'stop_reason'>,
+  allowedIds?: Set<string>
+): HostTurn {
+  const fallback: HostTurn = { reply: FALLBACK_REPLY, plan: null, summary: null, actionItemIds: [], suggestedItems: false };
+  if (response.stop_reason === 'refusal') return fallback;
   const text = response.content
     .filter((block): block is Anthropic.Beta.BetaTextBlock => block.type === 'text')
     .map((block) => block.text)
     .join('');
   try {
-    const parsed = JSON.parse(text) as { reply?: unknown; plan?: unknown; summary?: unknown };
+    const parsed = JSON.parse(text) as {
+      reply?: unknown;
+      plan?: unknown;
+      summary?: unknown;
+      action_item_ids?: unknown;
+      suggested_items?: unknown;
+    };
     const clean = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
     const reply = clean(parsed.reply);
     if (!reply) throw new Error('empty reply');
-    return { reply, plan: clean(parsed.plan), summary: clean(parsed.summary) };
+    const ids = Array.isArray(parsed.action_item_ids)
+      ? [...new Set(parsed.action_item_ids.filter((v): v is string => typeof v === 'string' && v.trim() !== '').map((v) => v.trim()))]
+      : [];
+    return {
+      reply,
+      plan: clean(parsed.plan),
+      summary: clean(parsed.summary),
+      actionItemIds: allowedIds ? ids.filter((id) => allowedIds.has(id)) : ids,
+      suggestedItems: parsed.suggested_items === true,
+    };
   } catch {
-    return { reply: FALLBACK_REPLY, plan: null, summary: null };
+    return fallback;
   }
 }
 
@@ -134,5 +188,5 @@ export function anthropicConfigured(env: NodeJS.ProcessEnv = process.env): boole
 /** One host turn. Throws on API errors so the route can report them. */
 export async function runHostTurn(ctx: HostContext, api: Anthropic = anthropicClient()): Promise<HostTurn> {
   const response = await api.beta.messages.create(buildHostRequest(ctx));
-  return parseHostResponse(response);
+  return parseHostResponse(response, new Set((ctx.actionItems ?? []).map((i) => i.id)));
 }

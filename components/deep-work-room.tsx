@@ -17,6 +17,30 @@ import {
 
 const FRAMES_PER_CHECK = 6;
 
+/** Chat text with https links made clickable (the host's opener links the student's notes doc). */
+function Linkified({ text, light }: { text: string; light: boolean }) {
+  const parts = text.split(/(https:\/\/[^\s]+)/g);
+  return (
+    <>
+      {parts.map((part, i) =>
+        i % 2 === 1 ? (
+          <a
+            key={i}
+            href={part}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={`underline break-all ${light ? 'text-white' : 'text-electric-blue'}`}
+          >
+            {part}
+          </a>
+        ) : (
+          part
+        )
+      )}
+    </>
+  );
+}
+
 function formatRemaining(ms: number): string {
   const totalMinutes = Math.max(0, Math.ceil(ms / 60000));
   const hours = Math.floor(totalMinutes / 60);
@@ -470,7 +494,7 @@ export default function DeepWorkRoom({ sessionId }: { sessionId: string }) {
                       m.role === 'STUDENT' ? 'bg-electric-blue text-white' : 'bg-gray-100 text-gray-900'
                     }`}
                   >
-                    {m.content}
+                    <Linkified text={m.content} light={m.role === 'STUDENT'} />
                   </div>
                 </div>
               ))}

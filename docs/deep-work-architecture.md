@@ -185,3 +185,25 @@ Shortly after sessions end, a cron checks each signup's most recent ended occurr
 - **Schedule:** it runs at 22:10, 00:10, 04:10 and 05:10 UTC, which is 10 minutes after each slot ends in standard time (70 minutes in daylight time). Each run checks the last 30 hours, so a late or missed run catches up.
 - **What doesn't count:** a slot picked after its session already started isn't an absence. Joining late, any time before the end, isn't one either.
 - **Testing:** `GET /api/cron/deep-work-absences?dryRun=true`, sent with the cron secret, lists who would be logged without sending anything.
+
+### 9. Instructor view
+
+*Code: `app/instructor/dashboard/components/DeepWorkPanel.tsx`, `app/api/instructor/students/[userId]/deep-work/route.ts`, `app/lib/deep-work/instructor-view.ts`*
+
+Each student card in the instructor **Users** tab has a **Deep Work** button. It expands a panel with the student's standing slots, counts (attended, absences, on track at the 30-minute check out of sessions checked), and a newest-first list of sessions and absences. Each session shows whether the student shared their screen (and how many minutes after joining, from `screenShareStartedAt`), its plan, summary and the `firstCheckOnTrack` result; each absence notes if its email didn't go out. Sessions joined more than 10 minutes after the start (`DEEP_WORK_LATE_GRACE_MINUTES`) show as **Late** and are counted separately, though they still count as attended. Practice sessions are listed but left out of the counts.
+
+### 10. Monthly notes and action items (AI memory)
+
+*Code: `app/lib/deep-work/mentoring-notes.ts`, `app/lib/deep-work/action-items.ts`, `app/api/instructor/students/[userId]/mentoring-notes/route.ts`, `app/instructor/dashboard/components/MentoringNotesPanel.tsx`*
+
+1. **Linking the notes.** In the instructor Deep Work panel, the instructor pastes the student's monthly 1:1 notes Google Doc link (`User.mentoringNotesUrl`). The doc must be shared "Anyone with the link can view": the server downloads Google's plain-text export (`/export?format=txt`), so no Google sign-in is involved. A doc that isn't link-viewable shows an error in the panel.
+2. **Reading it.** `splitNotesEntries` splits the doc at lines that hold only a date ("Nov 17", "Nov 5, 2026", "11/17/2026"; a date with no year is the latest one not in the future). Only the **two newest entries** are used; older entries never leave `mentoring-notes.ts`.
+3. **Extracting action items.** `syncMentoringNotes` hashes the two entries. When the hash changed (or the link changed, which clears it), one Claude call turns them into `MonthlyActionItem` rows: concrete student tasks only, no mentor TODOs or general feedback. The call gets the current items so unchanged tasks keep their id and attempt, and the plans and summaries of the last 60 days of sessions, so tasks already worked on are marked attempted. Items no longer in the two entries are set `active = false`, not deleted. The notes text itself is never stored. Sync runs when the link is saved, on **Refresh**, and after a join response (Next `after()`) when the last read is over 6 hours old.
+4. **Opener.** When the session row is created, the opening message (a template, no Claude call) lists the items already attempted with a short celebration and links the notes doc so the student can reread it before planning. The chat makes links clickable.
+5. **Plan check.** During planning, the host's system note lists open and already-attempted items by id. If the student's plan works on none of the open items, the host suggests one or two as "• " bullet lines instead of saving the plan, once per session (`DeepWorkSession.planNudgedAt`). If the student keeps their plan, the host saves it.
+6. **Marking attempts.** The host's JSON answer now includes `action_item_ids` (items the saved plan or summary works on; unknown ids are dropped) and `suggested_items`. The route saves `DeepWorkSession.planActionItemIds` and marks those items attempted (`attemptedAt`, `attemptedSessionId`, `attemptedNote`), never overwriting an earlier attempt.
+7. **Instructor checklist.** The panel lists the active items with a green check for attempted (and when and how) or an empty circle. Students never see the list itself.
+
+## One-week skips and moves
+
+Students can skip a single upcoming session, or move it to another open slot in the same Monday-to-Sunday week (Pacific), from the account page. Standing picks don't change. Each change is a `DeepWorkOverride` row keyed by the original occurrence start (`newSlotKey`/`newStart` null for a skip). `effectiveOccurrences` in `app/lib/deep-work/slots.ts` applies them, and everything that reads the schedule goes through it: joining, the Slack pre-session and no-show messages, the absence cron (a skip is still logged as an absence once the session ends, without the email; a move counts at its new time), and the instructor Deep Work panel (skips, moves, and "moved from" tags; Late is measured from the moved start). Changes close when the session starts. Changing standing picks deletes upcoming overrides of dropped slots.

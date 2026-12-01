@@ -90,21 +90,37 @@ export function screenShareRequired(params: {
   return params.livekitConfigured && params.status === 'ACTIVE' && !params.firstCheckDone;
 }
 
+/** The student's monthly notes, for the opener: the doc link and the action items already worked on. */
+export type OpenerNotes = { url: string; attemptedItems: string[] };
+
 /** The host's first message, written when the session row is created. */
 export function openingMessage(
   name: string | null | undefined,
   scheduledEnd: Date,
-  requireShare = false
+  requireShare = false,
+  notes: OpenerNotes | null = null
 ): string {
   const hello = firstName(name) ? `Hi ${firstName(name)}!` : 'Hi!';
   const share = requireShare
     ? 'First, click Share screen. The app requires screen sharing for the first 30 minutes. '
     : '';
-  return (
-    `${hello} Welcome to Deep Work. You have until ${pacificClockTime(scheduledEnd)} PT. ` +
-    share +
+  const ask =
     'What do you plan to get done in this session? The more specific, the better, ' +
-    'for example "send 5 applications" or "finish the README section of my open source PR".'
+    'for example "send 5 applications" or "finish the README section of my open source PR".';
+  const welcome = `${hello} Welcome to Deep Work. You have until ${pacificClockTime(scheduledEnd)} PT. ` + share;
+  if (!notes) return welcome + ask;
+
+  const done = notes.attemptedItems.length
+    ? 'From your latest mentoring notes, you have already worked on:\n' +
+      notes.attemptedItems.map((item) => `✓ ${item}`).join('\n') +
+      '\nNice work! 🎉\n\n'
+    : '';
+  return (
+    welcome.trimEnd() +
+    '\n\n' +
+    done +
+    `Before you plan, reread your monthly meeting notes to decide what to work on next: ${notes.url}\n\n` +
+    ask
   );
 }
 

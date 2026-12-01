@@ -1,7 +1,8 @@
 jest.mock('@/db', () => ({
   prisma: {
+    deepWorkOverride: { findMany: jest.fn(() => Promise.resolve([])) },
     user: { findUnique: jest.fn(), update: jest.fn() },
-    deepWorkSlackMessage: { findUnique: jest.fn(), findMany: jest.fn(), create: jest.fn(), update: jest.fn() },
+    deepWorkSlackMessage: { findUnique: jest.fn(), findMany: jest.fn(), create: jest.fn(), update: jest.fn(), delete: jest.fn() },
   },
 }));
 
@@ -23,7 +24,8 @@ import { prisma } from '@/db';
 
 const db = prisma as unknown as {
   user: Record<'findUnique' | 'update', jest.Mock>;
-  deepWorkSlackMessage: Record<'findUnique' | 'findMany' | 'create' | 'update', jest.Mock>;
+  deepWorkSlackMessage: Record<'findUnique' | 'findMany' | 'create' | 'update' | 'delete', jest.Mock>;
+  deepWorkOverride: { findMany: jest.Mock };
 };
 
 function fakeClient() {
@@ -88,13 +90,13 @@ describe('syncPreSessionReminders', () => {
     expect(db.deepWorkSlackMessage.create.mock.calls[0][0].data).toMatchObject({ kind: 'PRE_SESSION', slackMessageId: 'Q1', slotKey: 'tue-14' });
   });
 
-  it('cancels reminders for slots the student dropped', async () => {
+  it('cancels reminders for sessions the student no longer has', async () => {
     const client = fakeClient();
     db.deepWorkSlackMessage.findMany.mockResolvedValue([{ id: 'm1', slackChannel: 'D1', slackMessageId: 'Q0' }]);
     await syncPreSessionReminders('user-1', ['tue-14'], now, client as never);
     expect(db.deepWorkSlackMessage.findMany.mock.calls[0][0].where).toMatchObject({
       kind: { in: ['PRE_SESSION', 'NO_SHOW'] },
-      slotKey: { notIn: ['tue-14'] },
+      occurrenceStart: { notIn: [new Date('2026-11-24T22:00:00Z')] },
     });
     expect(client.deleteScheduledMessage).toHaveBeenCalledWith('D1', 'Q0');
     expect(db.deepWorkSlackMessage.update.mock.calls[0][0].data.cancelledAt).toBeInstanceOf(Date);
@@ -110,6 +112,41 @@ describe('syncPreSessionReminders', () => {
       new Date('2026-11-24T22:05:00Z')
     );
     expect(db.deepWorkSlackMessage.create.mock.calls[1][0].data).toMatchObject({ kind: 'NO_SHOW', slotKey: 'tue-14' });
+  });
+
+  it('sends no reminder for a skipped week and keeps no old reminder for it', async () => {
+    const client = fakeClient();
+    const skip = { originalSlotKey: 'tue-14', originalStart: new Date('2026-11-24T22:00:00Z'), newSlotKey: null, newStart: null };
+    await syncPreSessionReminders('user-1', ['tue-14'], now, client as never, [skip]);
+    expect(client.scheduleMessage).not.toHaveBeenCalled();
+    expect(db.deepWorkSlackMessage.findMany.mock.calls[0][0].where.occurrenceStart).toEqual({ notIn: [] });
+  });
+
+  it('reminds a moved week at its new time, loading the move itself', async () => {
+    const client = fakeClient();
+    db.deepWorkOverride.findMany.mockResolvedValueOnce([
+      {
+        originalSlotKey: 'tue-14',
+        originalStart: new Date('2026-11-24T22:00:00Z'),
+        newSlotKey: 'wed-14',
+        newStart: new Date('2026-11-25T22:00:00Z'),
+      },
+    ]);
+    await syncPreSessionReminders('user-1', ['tue-14'], now, client as never);
+    expect(client.scheduleMessage).toHaveBeenCalledWith('D1', expect.stringContaining('Wednesday 2-4 PM'), new Date('2026-11-25T21:30:00Z'));
+    expect(db.deepWorkSlackMessage.create.mock.calls[0][0].data).toMatchObject({
+      kind: 'PRE_SESSION',
+      slotKey: 'wed-14',
+      occurrenceStart: new Date('2026-11-25T22:00:00Z'),
+    });
+  });
+
+  it('queues a reminder again after a skip is undone', async () => {
+    const client = fakeClient();
+    db.deepWorkSlackMessage.findUnique.mockResolvedValue({ id: 'm1', cancelledAt: new Date() });
+    await syncPreSessionReminders('user-1', ['tue-14'], now, client as never);
+    expect(db.deepWorkSlackMessage.delete).toHaveBeenCalledTimes(2);
+    expect(client.scheduleMessage).toHaveBeenCalledTimes(2);
   });
 
   it('does not queue a reminder twice', async () => {

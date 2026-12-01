@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { Prisma } from '@prisma/client';
 import { authorizeCronRequest } from '@/app/lib/cron-auth';
 import { absenceLabel, recentlyEndedOccurrences } from '@/app/lib/deep-work/absences';
+import { loadOverridesByUser } from '@/app/lib/deep-work/schedule-store';
 import { buildDeepWorkAbsenceEmail, sendEmail } from '@/app/lib/email';
 import { prisma } from '@/db';
 
@@ -20,7 +21,8 @@ export async function GET(request: NextRequest) {
     const signups = await prisma.deepWorkSlotSignup.findMany({
       select: { userId: true, slotKey: true, createdAt: true },
     });
-    const candidates = recentlyEndedOccurrences(signups, now);
+    // Skipped weeks are logged as absences (without the email); moved weeks count at their new time.
+    const candidates = recentlyEndedOccurrences(signups, now, undefined, await loadOverridesByUser(now));
 
     const results: { userId: string; slotKey: string; start: string; status: string }[] = [];
     for (const occ of candidates) {
@@ -38,7 +40,7 @@ export async function GET(request: NextRequest) {
       if (joined) continue;
       if (logged) continue;
       if (dryRun) {
-        results.push({ ...base, status: 'would log' });
+        results.push({ ...base, status: occ.skipped ? 'would log (skipped)' : 'would log' });
         continue;
       }
 
@@ -53,6 +55,12 @@ export async function GET(request: NextRequest) {
         // A run that overlapped this one logged it first.
         if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') continue;
         throw error;
+      }
+
+      if (occ.skipped) {
+        // They chose to skip, so no "you missed your session" email.
+        results.push({ ...base, status: 'logged (skipped), not emailed' });
+        continue;
       }
 
       const user = await prisma.user.findUnique({ where: { id: occ.userId }, select: { name: true, email: true } });
