@@ -155,9 +155,23 @@ describe('POST /api/deep-work/sessions/join', () => {
     expect(db.deepWorkSession.create).not.toHaveBeenCalled();
   });
 
-  it('refuses practice sessions unless practice mode is on', async () => {
+  it('refuses practice sessions unless practice mode is on or the page had ?practice_mode=true', async () => {
     delete process.env.DEEP_WORK_PRACTICE_MODE;
     expect((await join(req(`${BASE}/join`, { practice: true }))).status).toBe(403);
+    expect((await join(req(`${BASE}/join`, { practice: true, practiceViaUrl: false }))).status).toBe(403);
+    db.deepWorkSession.findFirst.mockResolvedValue(null);
+    db.deepWorkSession.findUnique.mockResolvedValue(null);
+    db.deepWorkSession.create.mockImplementation(({ data }) => Promise.resolve({ id: data.id }));
+    expect((await join(req(`${BASE}/join`, { practice: true, practiceViaUrl: true }))).status).toBe(200);
+    expect(db.deepWorkSession.create.mock.calls[0][0].data).toMatchObject({ practiceScreenCheckMinutes: null, practiceShareReminderMinutes: null });
+  });
+
+  it('saves practice timings from the URL, clamped', async () => {
+    db.deepWorkSession.findFirst.mockResolvedValue(null);
+    db.deepWorkSession.findUnique.mockResolvedValue(null);
+    db.deepWorkSession.create.mockImplementation(({ data }) => Promise.resolve({ id: data.id }));
+    await join(req(`${BASE}/join`, { practice: true, practiceViaUrl: true, screenCheckMinutes: '5', shareReminderMinutes: '100' }));
+    expect(db.deepWorkSession.create.mock.calls[0][0].data).toMatchObject({ practiceScreenCheckMinutes: 5, practiceShareReminderMinutes: 30 });
   });
 
   it('starts a new practice session once the last one was ended', async () => {

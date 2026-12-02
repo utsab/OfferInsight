@@ -15,13 +15,23 @@ const text = (t: string) => ({ content: [{ type: 'text', text: t, citations: nul
 
 describe('screenCheckTiming', () => {
   it('checks every 30 minutes with a frame every 5', () => {
-    expect(screenCheckTiming(env({ NODE_ENV: 'development' }))).toEqual({ checkIntervalMs: 1_800_000, frameIntervalMs: 300_000 });
+    expect(screenCheckTiming(null, env({ NODE_ENV: 'development' }))).toEqual({ checkIntervalMs: 1_800_000, frameIntervalMs: 300_000 });
   });
 
   it('honors the local override only outside production', () => {
-    expect(screenCheckTiming(env({ NODE_ENV: 'development', DEEP_WORK_SCREEN_CHECK_MINUTES: '3' })).checkIntervalMs).toBe(180_000);
-    expect(screenCheckTiming(env({ NODE_ENV: 'production', DEEP_WORK_SCREEN_CHECK_MINUTES: '3' })).checkIntervalMs).toBe(1_800_000);
-    expect(screenCheckTiming(env({ NODE_ENV: 'development', DEEP_WORK_SCREEN_CHECK_MINUTES: 'abc' })).checkIntervalMs).toBe(1_800_000);
+    expect(screenCheckTiming(null, env({ NODE_ENV: 'development', DEEP_WORK_SCREEN_CHECK_MINUTES: '3' })).checkIntervalMs).toBe(180_000);
+    expect(screenCheckTiming(null, env({ NODE_ENV: 'production', DEEP_WORK_SCREEN_CHECK_MINUTES: '3' })).checkIntervalMs).toBe(1_800_000);
+    expect(screenCheckTiming(null, env({ NODE_ENV: 'development', DEEP_WORK_SCREEN_CHECK_MINUTES: 'abc' })).checkIntervalMs).toBe(1_800_000);
+  });
+
+  it('checks practice sessions every 2 minutes, in production too', () => {
+    expect(screenCheckTiming({ slotKey: 'practice' }, env({ NODE_ENV: 'production' }))).toEqual({ checkIntervalMs: 120_000, frameIntervalMs: 20_000 });
+    expect(screenCheckTiming({ slotKey: 'practice' }, env({ NODE_ENV: 'development', DEEP_WORK_SCREEN_CHECK_MINUTES: '3' })).checkIntervalMs).toBe(120_000);
+    expect(screenCheckTiming({ slotKey: 'thu-18', practiceScreenCheckMinutes: 5 }, env({ NODE_ENV: 'production' })).checkIntervalMs).toBe(1_800_000);
+  });
+
+  it('uses the practice minutes saved from the URL', () => {
+    expect(screenCheckTiming({ slotKey: 'practice', practiceScreenCheckMinutes: 6 }, env({ NODE_ENV: 'production' }))).toEqual({ checkIntervalMs: 360_000, frameIntervalMs: 60_000 });
   });
 });
 

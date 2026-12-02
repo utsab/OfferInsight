@@ -296,6 +296,7 @@ export async function onPlanSaved(
     slotKey: string;
     scheduledStart: Date;
     planSavedAt: Date;
+    practiceShareReminderMinutes?: number | null;
     screenShareStartedAt: Date | null;
     nextScreenCheckAt: Date | null;
   },
@@ -312,7 +313,7 @@ export async function onPlanSaved(
         occurrenceStart: session.scheduledStart,
         sessionId: session.id,
         text: shareReminderText(session.id),
-        postAt: new Date(session.planSavedAt.getTime() + shareReminderMinutes() * 60_000),
+        postAt: new Date(session.planSavedAt.getTime() + shareReminderMinutes(session) * 60_000),
       }),
     client
   );

@@ -80,7 +80,7 @@ The slot list itself lives in code, not in Postgres, so adding or moving a slot 
    - **A row exists** (a refresh or a second tab): it reuses it, so a student has one session per slot per week.
 5. The route returns `{ sessionId }`, and the browser navigates to **Session room** (`/deep-work/<sessionId>`).
 
-With `DEEP_WORK_PRACTICE_MODE=true` (production included, so every student sees it while it's on), the card also offers "Start practice session". It sends `POST /join` with `{ practice: true }`, which creates a 2-hour session starting now.
+With `DEEP_WORK_PRACTICE_MODE=true` (production included, so every student sees it while it's on), the card also offers "Start practice session". It sends `POST /join` with `{ practice: true }`, which creates a 2-hour session starting now. Opening the dashboard with `?practice_mode=true` shows the button for that visit only, without the env var (the card sends `practiceViaUrl: true`, which `/join` accepts). Anyone who knows the parameter can start a practice session; practice sessions are left out of instructor stats. Practice sessions use a 2-minute screen check (`PRACTICE_SCREEN_CHECK_MINUTES`) and a 1-minute share reminder (`PRACTICE_SHARE_REMINDER_MINUTES`), in production too, whatever the env vars say. `?screen_check_minutes=` (1 to 60) and `?share_reminder_minutes=` (0.5 to 30) on the dashboard URL override them; they're saved on the new practice session (`practiceScreenCheckMinutes`, `practiceShareReminderMinutes`) so the page, the server and Slack all use the same timings.
 
 ### 3. Planning, working and chatting with the AI host
 

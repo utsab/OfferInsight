@@ -29,7 +29,7 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
       return NextResponse.json({ error: 'Screen checks only run during the session.' }, { status: 409 });
     }
 
-    const timing = screenCheckTiming();
+    const timing = screenCheckTiming(session);
     const now = new Date();
 
     if (action === 'started') {
