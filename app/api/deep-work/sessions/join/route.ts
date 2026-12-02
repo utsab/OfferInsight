@@ -82,7 +82,8 @@ async function pairNow(sessionId: string) {
  * until it ends). Body `{ practice: true }` starts a practice session instead, when
  * DEEP_WORK_PRACTICE_MODE=true or the page was opened with ?practice_mode=true (the card
  * sends `practiceViaUrl: true`). Optional `screenCheckMinutes` / `shareReminderMinutes`
- * (from ?screen_check_minutes / ?share_reminder_minutes) set a new practice session's test timings. Returns `{ sessionId }`.
+ * (from ?screen_check_minutes / ?share_reminder_minutes) set a new practice session's test timings, and
+ * `durationMinutes` (?duration_minutes, 6 to 120) its length. Returns `{ sessionId }`.
  */
 export async function POST(request: NextRequest) {
   try {
@@ -110,7 +111,10 @@ export async function POST(request: NextRequest) {
         (await findOrCreateSession(userId, user, {
           slotKey: PRACTICE_SLOT_KEY,
           scheduledStart,
-          scheduledEnd: new Date(scheduledStart.getTime() + DEEP_WORK_SESSION_MINUTES * 60_000),
+          scheduledEnd: new Date(
+            scheduledStart.getTime() +
+              (clampPracticeMinutes(body?.durationMinutes, 'duration') ?? DEEP_WORK_SESSION_MINUTES) * 60_000
+          ),
         }, {
           practiceScreenCheckMinutes: clampPracticeMinutes(body?.screenCheckMinutes, 'screenCheck'),
           practiceShareReminderMinutes: clampPracticeMinutes(body?.shareReminderMinutes, 'shareReminder'),

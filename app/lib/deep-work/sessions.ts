@@ -69,10 +69,12 @@ export function sessionSteps(
 /** Practice sessions remind after 1 minute, in production too, so the flow is quick to test. */
 export const PRACTICE_SHARE_REMINDER_MINUTES = 1;
 
-/** Bounds for the practice timings a URL can set (?screen_check_minutes, ?share_reminder_minutes). */
+/** Bounds for the practice timings a URL can set (?screen_check_minutes, ?share_reminder_minutes, ?duration_minutes). */
 export const PRACTICE_TIMING_LIMITS = {
   screenCheck: { min: 1, max: 60 },
   shareReminder: { min: 0.5, max: 30 },
+  /** ?duration_minutes: the practice session's total length; wrap-up (step 4) is 5 minutes before its end */
+  duration: { min: 6, max: 120 },
 } as const;
 
 /** The session fields the screen check and share reminder timings depend on. */

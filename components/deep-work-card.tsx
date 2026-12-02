@@ -20,9 +20,10 @@ export default function DeepWorkCard({ instructorViewUserId }: { instructorViewU
   // visit, so practice works in production without the button showing for every student.
   const searchParams = useSearchParams();
   const practiceFromUrl = searchParams.get('practice_mode') === 'true';
-  // Optional practice timings, e.g. ?practice_mode=true&screen_check_minutes=5&share_reminder_minutes=2
+  // Optional practice timings, e.g. ?practice_mode=true&screen_check_minutes=5&share_reminder_minutes=2&duration_minutes=20
   const screenCheckMinutes = searchParams.get('screen_check_minutes');
   const shareReminderMinutes = searchParams.get('share_reminder_minutes');
+  const durationMinutes = searchParams.get('duration_minutes');
 
   // Re-check every 30s so "Join session" appears 10 minutes before start without a reload.
   useEffect(() => {
@@ -38,7 +39,9 @@ export default function DeepWorkCard({ instructorViewUserId }: { instructorViewU
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(
-          practice ? { practice: true, practiceViaUrl: practiceFromUrl, screenCheckMinutes, shareReminderMinutes } : {}
+          practice
+            ? { practice: true, practiceViaUrl: practiceFromUrl, screenCheckMinutes, shareReminderMinutes, durationMinutes }
+            : {}
         ),
       });
       const data = (await res.json().catch(() => ({}))) as { sessionId?: string; error?: string };
