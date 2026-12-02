@@ -88,6 +88,26 @@ model User {
   /// Instructor this student books monthly 1:1s with; null = default instructor
   assignedInstructorId   String?
   assignedInstructor     Instructor? @relation("AssignedStudents", fields: [assignedInstructorId], references: [id], onDelete: SetNull)
+  deepWorkSlots          DeepWorkSlotSignup[]
+  deepWorkSessions       DeepWorkSession[]
+  /// Slack member id, found by email the first time we message them; null = not matched yet
+  slackUserId            String?
+  /// Slack email when it differs from the sign-in email; used to find them in Slack
+  slackEmail             String?
+  deepWorkSlackMessages  DeepWorkSlackMessage[]
+  deepWorkAbsences       DeepWorkAbsence[]
+  deepWorkOverrides      DeepWorkOverride[]
+  /// Google Doc with this student's monthly 1:1 notes; must be shared "anyone with the link can view"
+  mentoringNotesUrl      String?
+  /// Last time the app read the notes doc (successfully or not)
+  mentoringNotesSyncedAt DateTime?
+  /// Hash of the two newest notes entries last turned into action items; null forces a re-extract
+  mentoringNotesHash     String?
+  /// Why the last read failed, shown to the instructor; null when it worked
+  mentoringNotesError    String?
+  monthlyActionItems     MonthlyActionItem[]
+  /// When the student clicked "Got it" on the Deep Work partner notice (their partner sees their screen)
+  podNoticeSeenAt        DateTime?
 
   @@index([assignedInstructorId])
 }
@@ -254,6 +274,262 @@ model MissedMeeting {
   createdAt            DateTime @default(now())
 
   @@unique([userId, occurrenceStart])
+}
+
+/// One of the (up to 2) weekly Deep Work slots a student picked; repeats weekly until changed.
+model DeepWorkSlotSignup {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// Key from DEEP_WORK_SLOTS in app/lib/deep-work/slots.ts, e.g. "mon-19"
+  slotKey   String
+  createdAt DateTime @default(now())
+
+  @@unique([userId, slotKey])
+  @@index([slotKey])
+}
+
+/// One occurrence of a Deep Work slot that a student joined (rows are created on join).
+model DeepWorkSession {
+  id             String                @id @default(cuid())
+  userId         String
+  user           User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// Slot key from app/lib/deep-work/slots.ts, or "practice" for a dev-only session
+  slotKey        String
+  scheduledStart DateTime
+  scheduledEnd   DateTime
+  status         DeepWorkSessionStatus @default(ACTIVE)
+  /// The student's plan for this session, as the AI host captured it
+  plan           String?               @db.Text
+  /// The student's end-of-session progress summary, as the AI host captured it
+  summary        String?               @db.Text
+  startedAt      DateTime              @default(now())
+  /// When the student clicked End (or time ran out) and the AI asked for a summary
+  wrapUpAt       DateTime?
+  endedAt        DateTime?
+  livekitRoom    String
+  /// True while the student's browser is publishing a screen share
+  screenShareOn      Boolean               @default(false)
+  /// When the student first started sharing their screen this session; null if they never did
+  screenShareStartedAt DateTime?
+  /// When the next screen check is due; set when sharing first starts, so a refresh can't skip one
+  nextScreenCheckAt  DateTime?
+  /// An on-track check asked "keep tracking or turn sharing off?" and the student hasn't answered
+  pendingShareChoice Boolean               @default(false)
+  /// Result of the first screen check (the 30-minute mark): true on track, false drifted, null not checked yet
+  firstCheckOnTrack  Boolean?
+  /// Ids of the MonthlyActionItems the saved plan works on
+  planActionItemIds  String[]              @default([])
+  /// When the host suggested working on a notes action item instead (at most once per session)
+  planNudgedAt       DateTime?
+  /// The pod (pair or trio) this session works in; null before pairing or when alone in the slot
+  podId          String?
+  pod            DeepWorkPod?          @relation(fields: [podId], references: [id], onDelete: SetNull)
+  /// Step 1 of the room: the student ticked "We checked in" with their partner
+  checkInDoneAt  DateTime?
+  /// When the host first saved a plan (step 2 done); the share reminder counts from here
+  planSavedAt    DateTime?
+  /// An instructor removed the student from their pod; they finish the session solo (podId is kept for the record)
+  podRemovedAt   DateTime?
+  /// Username of the instructor who removed them
+  podRemovedBy   String?
+  messages       DeepWorkMessage[]
+  screenChecks   DeepWorkScreenCheck[]
+  createdAt      DateTime              @default(now())
+  updatedAt      DateTime              @updatedAt
+
+  @@unique([userId, scheduledStart])
+  @@index([userId, status])
+  @@index([slotKey, scheduledStart])
+}
+
+/// A pair (or trio) of students working side by side in one LiveKit room for one slot occurrence.
+/// Members are the sessions pointing at it; a member who leaves early still points at it.
+model DeepWorkPod {
+  id             String            @id @default(cuid())
+  /// Slot key of the occurrence, or "practice"
+  slotKey        String
+  /// Start of the slot occurrence (for practice pods, when the pod was made)
+  scheduledStart DateTime
+  /// LiveKit room name, dwp-<id>
+  livekitRoom    String
+  sessions       DeepWorkSession[]
+  messages       DeepWorkPodMessage[]
+  createdAt      DateTime          @default(now())
+
+  @@index([slotKey, scheduledStart])
+}
+
+/// A pod chat message between partners. Instructors can read these and remove them.
+model DeepWorkPodMessage {
+  id        String      @id @default(cuid())
+  podId     String
+  pod       DeepWorkPod @relation(fields: [podId], references: [id], onDelete: Cascade)
+  /// The author's session and user. For an instructor who dropped in: no session, and
+  /// userId is their LiveKit identity ("instructor-<instructorId>")
+  sessionId String?
+  userId    String
+  /// Display name stored for instructor messages (students' names come from User)
+  authorName String?
+  content   String      @db.Text
+  createdAt DateTime    @default(now())
+  /// Set when an instructor removed the message; students then see "Message removed"
+  deletedAt DateTime?
+  /// Username of the instructor who removed it
+  deletedBy String?
+
+  @@index([podId, createdAt])
+}
+
+/// A student reported their partner, or one of their partner's pod chat messages.
+model DeepWorkReport {
+  id             String    @id @default(cuid())
+  podId          String
+  reporterUserId String
+  reportedUserId String
+  /// The reported pod chat message, if the report is about one
+  messageId      String?
+  reason         String?   @db.Text
+  createdAt      DateTime  @default(now())
+  /// When the Slack alert to instructors went out; null if Slack is off or it failed
+  slackSentAt    DateTime?
+
+  @@index([createdAt])
+}
+
+/// Marks that the start-of-session shuffle ran for one slot occurrence, so it runs once.
+model DeepWorkPairingRound {
+  id             String   @id @default(cuid())
+  slotKey        String
+  scheduledStart DateTime
+  pairedAt       DateTime @default(now())
+
+  @@unique([slotKey, scheduledStart])
+}
+
+/// One chat message between a student and the AI host in a Deep Work session.
+model DeepWorkMessage {
+  id        String              @id @default(cuid())
+  sessionId String
+  session   DeepWorkSession     @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  role      DeepWorkMessageRole
+  content   String              @db.Text
+  createdAt DateTime            @default(now())
+
+  @@index([sessionId, createdAt])
+}
+
+/// The result of one 30-minute screen check. The screenshots themselves are never stored.
+model DeepWorkScreenCheck {
+  id         String          @id @default(cuid())
+  sessionId  String
+  session    DeepWorkSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  checkedAt  DateTime        @default(now())
+  onTrack    Boolean
+  /// One line from the AI, e.g. "Editing resume.tex, the plan's first task"
+  note       String
+  /// How many frames the contact sheet held (fewer than 6 after a page refresh)
+  frameCount Int
+
+  @@index([sessionId, checkedAt])
+}
+
+/// A Slack DM we queued with chat.scheduleMessage, kept so it can be cancelled.
+model DeepWorkSlackMessage {
+  id             String                   @id @default(cuid())
+  userId         String
+  user           User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  kind           DeepWorkSlackMessageKind
+  /// The slot occurrence (PRE_SESSION) or session start this message belongs to
+  occurrenceStart DateTime
+  slotKey        String
+  /// Set for messages tied to a joined session (SHARE_REMINDER, SUMMARY_NUDGE)
+  sessionId      String?
+  slackChannel   String
+  /// scheduled_message_id from Slack; needed to delete it
+  slackMessageId String
+  postAt         DateTime
+  /// Set when we cancelled it in Slack (slot changed, student shared, summary saved)
+  cancelledAt    DateTime?
+  createdAt      DateTime                 @default(now())
+
+  @@unique([userId, kind, occurrenceStart])
+  @@index([sessionId])
+}
+
+/// A scheduled Deep Work session the student never joined, logged after it ended.
+model DeepWorkAbsence {
+  id              String    @id @default(cuid())
+  userId          String
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  slotKey         String
+  /// Start of the missed slot occurrence (UTC)
+  occurrenceStart DateTime
+  /// When the "absence logged" email went out; null if it couldn't be sent
+  emailedAt       DateTime?
+  createdAt       DateTime  @default(now())
+
+  @@unique([userId, occurrenceStart])
+}
+
+/// A task for the student, pulled by Claude from the two newest entries of their monthly 1:1 notes doc.
+/// Only instructors see this list; the AI host uses it to suggest what to work on.
+model MonthlyActionItem {
+  id                 String    @id @default(cuid())
+  userId             String
+  user               User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  text               String
+  /// Date of the notes entry it came from
+  sourceMeetingDate  DateTime
+  /// Order within the notes
+  position           Int       @default(0)
+  /// False once it is no longer in the two newest notes entries (kept for history)
+  active             Boolean   @default(true)
+  /// When a Deep Work session first worked on it; null = not attempted yet
+  attemptedAt        DateTime?
+  attemptedSessionId String?
+  /// One line on how we know, e.g. "Session summary: watched the video and picked an issue"
+  attemptedNote      String?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  @@index([userId, active])
+}
+
+/// A one-week change to a standing slot: skip that occurrence, or move it to another slot the
+/// same week. The standing picks (DeepWorkSlotSignup) don't change.
+model DeepWorkOverride {
+  id              String    @id @default(cuid())
+  userId          String
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// The standing slot and occurrence being changed
+  originalSlotKey String
+  originalStart   DateTime
+  /// The slot and start it moved to; both null when the week is skipped
+  newSlotKey      String?
+  newStart        DateTime?
+  createdAt       DateTime  @default(now())
+
+  @@unique([userId, originalStart])
+  @@index([userId, newStart])
+}
+
+enum DeepWorkSlackMessageKind {
+  PRE_SESSION
+  NO_SHOW
+  SHARE_REMINDER
+  SUMMARY_NUDGE
+}
+
+enum DeepWorkSessionStatus {
+  ACTIVE
+  WRAPPING_UP
+  COMPLETED
+}
+
+enum DeepWorkMessageRole {
+  AI
+  STUDENT
 }
 
 /// OAuth tokens for writing monthly 1:1s on the instructor's Google Calendar.

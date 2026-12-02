@@ -8,6 +8,7 @@ import { DEFAULT_AVAILABILITY_TIMEZONE } from '@/app/lib/calendar/constants';
 import type { CrossPartnershipProgressRow } from '@/app/lib/open-source-criteria-progress';
 import type { StatusColor } from '@/app/lib/student-status';
 import FilterDropdown, { type FilterOption } from './FilterDropdown';
+import DeepWorkPanel from './DeepWorkPanel';
 
 interface UserData {
   id: string;
@@ -19,6 +20,9 @@ interface UserData {
   inactivityWarningCount: number;
   assignedInstructorId?: string | null;
   effectiveInstructorId?: string | null;
+  /** Deep Work Slack email override; null = their sign-in email */
+  slackEmail?: string | null;
+  slackMatched?: boolean;
   meeting?: {
     instructorId: string;
     instructorLabel: string;
@@ -202,6 +206,38 @@ export default function UsersTab() {
   const [users, setUsers] = useState<UserData[]>([]);
   const [loading, setLoading] = useState(true);
   const [reinstatingUserId, setReinstatingUserId] = useState<string | null>(null);
+  const [slackEditUser, setSlackEditUser] = useState<UserData | null>(null);
+  const [slackDraft, setSlackDraft] = useState('');
+  const [slackSaving, setSlackSaving] = useState(false);
+  const [slackError, setSlackError] = useState<string | null>(null);
+
+  async function saveStudentSlackEmail(user: UserData, slackEmail: string) {
+    setSlackSaving(true);
+    setSlackError(null);
+    try {
+      const response = await fetch('/api/instructor/students/slack-email', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId: user.id, slackEmail }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || 'Could not save the Slack email.');
+      setUsers((prev) =>
+        prev.map((u) => (u.id === user.id ? { ...u, slackEmail: data.slackEmail, slackMatched: data.matched === true } : u))
+      );
+      if (data.matched === false) {
+        setSlackError('Saved, but nobody in the Slack workspace has that email.');
+        setSlackEditUser({ ...user, slackEmail: data.slackEmail, slackMatched: false });
+        setSlackDraft(data.slackEmail ?? '');
+      } else {
+        setSlackEditUser(null);
+      }
+    } catch (error) {
+      setSlackError(error instanceof Error ? error.message : 'Could not save the Slack email.');
+    } finally {
+      setSlackSaving(false);
+    }
+  }
   const [canMutateUserData, setCanMutateUserData] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [minIssuesFilter, setMinIssuesFilter] = useState('');
@@ -228,6 +264,7 @@ export default function UsersTab() {
     () => new Set()
   );
   const [sharedProgressErrors, setSharedProgressErrors] = useState<Record<string, string>>({});
+  const [expandedDeepWorkIds, setExpandedDeepWorkIds] = useState<Set<string>>(() => new Set());
   const [cancelConfirmUser, setCancelConfirmUser] = useState<UserData | null>(null);
   const [cancelEmailStudent, setCancelEmailStudent] = useState(true);
 
@@ -312,6 +349,15 @@ export default function UsersTab() {
 
   function instructorLabelFor(id: string | null | undefined): string {
     return instructors.find((i) => i.id === id)?.label ?? 'None';
+  }
+
+  function toggleDeepWork(userId: string) {
+    setExpandedDeepWorkIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(userId)) next.delete(userId);
+      else next.add(userId);
+      return next;
+    });
   }
 
   async function toggleSharedProgress(userId: string) {
@@ -671,6 +717,7 @@ export default function UsersTab() {
           const sharedProgressRows = sharedProgressByUser[user.id];
           const sharedProgressLoading = sharedProgressLoadingIds.has(user.id);
           const sharedProgressError = sharedProgressErrors[user.id];
+          const deepWorkExpanded = expandedDeepWorkIds.has(user.id);
 
           return (
             <div
@@ -711,6 +758,25 @@ export default function UsersTab() {
                   }`}>
                     Warning {user.inactivityWarningCount}/2
                   </span>
+                )}
+                {(canMutateUserData || user.slackEmail) && (
+                  <div className="mt-1 text-xs text-gray-500 truncate" title={user.slackEmail ?? user.email ?? undefined}>
+                    {canMutateUserData ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSlackEditUser(user);
+                          setSlackDraft(user.slackEmail ?? '');
+                          setSlackError(null);
+                        }}
+                        className="hover:text-electric-blue underline-offset-2 hover:underline"
+                      >
+                        {user.slackEmail ? `Slack: ${user.slackEmail}` : 'Set Slack email'}
+                      </button>
+                    ) : (
+                      <span>Slack: {user.slackEmail}</span>
+                    )}
+                  </div>
                 )}
                 {!DEBUG_MODE && instructors.length > 0 && (
                   <div className="mt-2 text-xs text-gray-500">
@@ -938,7 +1004,20 @@ export default function UsersTab() {
                 </div>
               </div>
 
-              <div className="shrink-0 ml-auto self-start">
+              <div className="shrink-0 ml-auto self-start flex flex-col items-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => toggleDeepWork(user.id)}
+                  aria-expanded={deepWorkExpanded}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-sm font-semibold transition-colors ${
+                    deepWorkExpanded
+                      ? 'border-electric-blue bg-blue-50 text-electric-blue'
+                      : 'border-gray-300 bg-white text-gray-700 hover:border-electric-blue hover:text-electric-blue'
+                  }`}
+                >
+                  Deep Work
+                  {deepWorkExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                </button>
                 <button
                   type="button"
                   onClick={() => toggleSharedProgress(user.id)}
@@ -958,6 +1037,15 @@ export default function UsersTab() {
                 </button>
               </div>
             </div>
+
+            {deepWorkExpanded && (
+              <div className="mt-4 border-t border-gray-200 pt-4">
+                <p className="text-xs text-gray-500 mb-3">
+                  Deep Work attendance, whether they shared their screen, each session&apos;s plan and summary, and the 30-minute screen check result.
+                </p>
+                <DeepWorkPanel userId={user.id} />
+              </div>
+            )}
 
             {sharedProgressExpanded && (
               <div className="mt-4 border-t border-gray-200 pt-4">
@@ -1005,6 +1093,58 @@ export default function UsersTab() {
         <div className="text-gray-400 text-center py-8">
           {hasFiltersSet ? 'No users match the current filters.' : 'No users found.'}
         </div>
+      )}
+
+      {slackEditUser && (
+        <ModalOverlay onClose={() => !slackSaving && setSlackEditUser(null)}>
+          <ModalPanel size="md">
+            <h3 className="text-lg font-semibold text-gray-900">Slack email for {slackEditUser.name}</h3>
+            <p className="text-sm text-gray-700 mt-2">
+              Deep Work reminders find students in Slack by email. Their sign-in email is{' '}
+              <span className="font-medium text-gray-900">{slackEditUser.email ?? 'not set'}</span>. If their Slack
+              account uses a different email, enter it here.
+            </p>
+            <input
+              type="email"
+              value={slackDraft}
+              onChange={(e) => {
+                setSlackDraft(e.target.value);
+                setSlackError(null);
+              }}
+              placeholder={slackEditUser.email ?? 'student@example.com'}
+              className="mt-3 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-electric-blue focus:ring-electric-blue"
+            />
+            {slackError && <p className="text-sm text-amber-700 mt-2">{slackError}</p>}
+            <div className="flex flex-wrap justify-end gap-2 mt-6">
+              {slackEditUser.slackEmail && (
+                <button
+                  type="button"
+                  onClick={() => saveStudentSlackEmail(slackEditUser, '')}
+                  disabled={slackSaving}
+                  className="mr-auto px-3 py-2 text-sm font-semibold text-gray-600 hover:text-gray-900 disabled:opacity-50"
+                >
+                  Use sign-in email
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setSlackEditUser(null)}
+                disabled={slackSaving}
+                className="px-4 py-2 rounded-lg font-semibold border border-gray-300 text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => saveStudentSlackEmail(slackEditUser, slackDraft)}
+                disabled={slackSaving || !slackDraft.trim()}
+                className="px-4 py-2 rounded-lg font-semibold bg-electric-blue text-white hover:opacity-90 disabled:opacity-50"
+              >
+                {slackSaving ? 'Saving…' : 'Save'}
+              </button>
+            </div>
+          </ModalPanel>
+        </ModalOverlay>
       )}
 
       {missedConfirmUser?.meeting?.lastStart && (
