@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { Brain, Loader2 } from 'lucide-react';
 import { canJoinNow, DEEP_WORK_SLOTS_PER_WEEK, type DeepWorkSchedule } from '@/app/lib/deep-work/slots';
 import { slotListLabel } from '@/components/deep-work-scheduler';
@@ -16,6 +16,9 @@ export default function DeepWorkCard({ instructorViewUserId }: { instructorViewU
   const [joinError, setJoinError] = useState<string | null>(null);
   const [now, setNow] = useState(() => new Date());
   const router = useRouter();
+  // ?practice_mode=true on the dashboard URL shows "Start practice session" just for this
+  // visit, so practice works in production without the button showing for every student.
+  const practiceFromUrl = useSearchParams().get('practice_mode') === 'true';
 
   // Re-check every 30s so "Join session" appears 10 minutes before start without a reload.
   useEffect(() => {
@@ -30,7 +33,7 @@ export default function DeepWorkCard({ instructorViewUserId }: { instructorViewU
       const res = await fetch('/api/deep-work/sessions/join', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(practice ? { practice: true } : {}),
+        body: JSON.stringify(practice ? { practice: true, practiceViaUrl: practiceFromUrl } : {}),
       });
       const data = (await res.json().catch(() => ({}))) as { sessionId?: string; error?: string };
       if (!res.ok || !data.sessionId) throw new Error(data.error || 'Could not join the session.');
@@ -109,7 +112,7 @@ export default function DeepWorkCard({ instructorViewUserId }: { instructorViewU
       </div>
       {showActions && (
         <div className="shrink-0 flex flex-wrap items-center gap-2">
-          {schedule?.practiceMode && !joinable && (
+          {(schedule?.practiceMode || practiceFromUrl) && !joinable && (
             <button
               type="button"
               onClick={() => join(true)}

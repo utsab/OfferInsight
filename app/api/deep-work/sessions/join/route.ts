@@ -73,8 +73,9 @@ async function pairNow(sessionId: string) {
 
 /**
  * Join the student's current Deep Work session (from 10 minutes before a slot starts
- * until it ends). Body `{ practice: true }` starts a practice session instead, only
- * when DEEP_WORK_PRACTICE_MODE=true. Returns `{ sessionId }`.
+ * until it ends). Body `{ practice: true }` starts a practice session instead, when
+ * DEEP_WORK_PRACTICE_MODE=true or the page was opened with ?practice_mode=true (the card
+ * sends `practiceViaUrl: true`). Returns `{ sessionId }`.
  */
 export async function POST(request: NextRequest) {
   try {
@@ -89,7 +90,7 @@ export async function POST(request: NextRequest) {
     });
 
     if (body?.practice === true) {
-      if (!practiceModeEnabled()) {
+      if (!practiceModeEnabled() && body?.practiceViaUrl !== true) {
         return NextResponse.json({ error: 'Practice sessions are turned off.' }, { status: 403 });
       }
       const open = await prisma.deepWorkSession.findFirst({
