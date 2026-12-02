@@ -46,6 +46,15 @@ function SessionBadges({ entry }: { entry: Extract<DeepWorkHistoryEntry, { kind:
       ) : (
         <Badge tone="green">Attended</Badge>
       )}
+      {entry.endedEarlyMinutes !== null && entry.endedEarlyAt && (
+        <Badge tone="amber">
+          Ended early ({entry.endedEarlyMinutes} min early, at{' '}
+          {new Intl.DateTimeFormat('en-US', { timeZone: DEEP_WORK_TIMEZONE, hour: 'numeric', minute: '2-digit' }).format(
+            new Date(entry.endedEarlyAt)
+          )}
+          )
+        </Badge>
+      )}
       {entry.sharedScreen ? (
         <Badge tone="green">
           Shared screen{entry.shareDelayMinutes !== null ? ` (after ${entry.shareDelayMinutes} min)` : ''}
@@ -53,6 +62,7 @@ function SessionBadges({ entry }: { entry: Extract<DeepWorkHistoryEntry, { kind:
       ) : (
         (ended || entry.status === 'COMPLETED') && <Badge tone="red">Never shared screen</Badge>
       )}
+      {entry.checkedIn && <Badge tone="green">Checked in with partner</Badge>}
       {entry.firstCheckOnTrack === true && <Badge tone="green">On track at 30 min</Badge>}
       {entry.firstCheckOnTrack === false && <Badge tone="amber">Drifted at 30 min</Badge>}
       {entry.firstCheckOnTrack === null && ended && <Badge tone="gray">No 30-min check</Badge>}
@@ -102,6 +112,10 @@ export default function DeepWorkPanel({ userId }: { userId: string }) {
         <span>
           <span className="text-gray-500">Late: </span>
           <span className={`font-semibold tabular-nums ${stats.late ? 'text-amber-700' : ''}`}>{stats.late}</span>
+        </span>
+        <span>
+          <span className="text-gray-500">Ended early: </span>
+          <span className={`font-semibold tabular-nums ${stats.endedEarly ? 'text-amber-700' : ''}`}>{stats.endedEarly}</span>
         </span>
         <span>
           <span className="text-gray-500">Absences: </span>

@@ -44,13 +44,30 @@ export async function isShareRequired(session: {
   });
 }
 
+/** Step 1 (check in with your partner) doesn't apply without pods, or once an instructor removed them from theirs. */
+export function checkInSkipped(session: { podRemovedAt?: Date | null }): boolean {
+  return livekitConfig() === null || Boolean(session.podRemovedAt);
+}
+
+/** The AI chat waits for step 1 while the session is running. Never locked by screen sharing. */
+export function checkInPending(session: {
+  status: 'ACTIVE' | 'WRAPPING_UP' | 'COMPLETED';
+  checkInDoneAt: Date | null;
+  podRemovedAt?: Date | null;
+}): boolean {
+  return session.status === 'ACTIVE' && !session.checkInDoneAt && !checkInSkipped(session);
+}
+
 export async function sessionPayload(sessionId: string): Promise<DeepWorkSessionPayload> {
   const session = await prisma.deepWorkSession.findUniqueOrThrow({
     where: { id: sessionId },
     include: { messages: { orderBy: { createdAt: 'asc' } } },
   });
   return {
-    session: toSessionView(session, { shareRequired: await isShareRequired(session) }),
+    session: toSessionView(session, {
+      shareRequired: await isShareRequired(session),
+      checkInSkipped: checkInSkipped(session),
+    }),
     messages: session.messages.map(toMessageView),
     livekitConfigured: livekitConfig() !== null,
     screenCheck: screenCheckTiming(),

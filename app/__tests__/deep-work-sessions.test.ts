@@ -3,8 +3,10 @@ import {
   openingMessage,
   screenShareRequired,
   sessionPhase,
+  sessionSteps,
   shareReminderDelayMs,
   sessionSlotLabel,
+  wrapUpStartsAt,
   toSessionView,
   validateStudentMessage,
   wrapUpMessage,
@@ -72,7 +74,7 @@ describe('host messages', () => {
   it('links the notes without a celebration when nothing was attempted yet', () => {
     const text = openingMessage('Sam', new Date(), true, { url: 'https://docs.google.com/document/d/abc', attemptedItems: [] });
     expect(text).not.toContain('Nice work');
-    expect(text).toContain('Share screen');
+    expect(text).toContain('checked in with your partner');
     expect(text).toContain('https://docs.google.com/document/d/abc');
   });
 
@@ -123,9 +125,10 @@ describe('required screen sharing', () => {
     expect(screenShareRequired({ status: 'ACTIVE', livekitConfigured: false, firstCheckDone: false })).toBe(false);
   });
 
-  it('asks the student to share in the opening message when required', () => {
-    expect(openingMessage('Sam', new Date(), true)).toContain('requires screen sharing for the first 30 minutes');
-    expect(openingMessage('Sam', new Date(), false)).not.toContain('Share screen');
+  it('points to the partner check-in first when there are partners, and asks for the plan', () => {
+    expect(openingMessage('Sam', new Date(), true)).toContain('Once you have checked in with your partner (step 1), tell me your plan');
+    expect(openingMessage('Sam', new Date(), false)).not.toContain('partner');
+    expect(openingMessage('Sam', new Date(), false)).toContain('What do you plan to get done');
   });
 });
 
@@ -134,11 +137,12 @@ describe('shareReminderDelayMs', () => {
     status: 'ACTIVE' as const,
     shareRequired: true,
     nextScreenCheckAt: null,
-    startedAt: '2026-11-27T03:00:00.000Z',
+    screenShareStartedAt: null,
+    planSavedAt: '2026-11-27T03:00:00.000Z',
   };
   const at = (iso: string) => Date.parse(iso);
 
-  it('counts down to 5 minutes after joining', () => {
+  it('counts down to 5 minutes after the plan is saved', () => {
     expect(shareReminderDelayMs(base, false, at('2026-11-27T03:02:00Z'))).toBe(180_000);
     expect(shareReminderDelayMs(base, false, at('2026-11-27T03:09:00Z'))).toBe(0);
   });
@@ -147,6 +151,11 @@ describe('shareReminderDelayMs', () => {
     expect(shareReminderDelayMs(base, true, at('2026-11-27T03:02:00Z'))).toBeNull();
     expect(shareReminderDelayMs({ ...base, nextScreenCheckAt: '2026-11-27T03:40:00.000Z' }, false)).toBeNull();
     expect(shareReminderDelayMs({ ...base, shareRequired: false }, false)).toBeNull();
+    expect(shareReminderDelayMs({ ...base, screenShareStartedAt: '2026-11-27T02:58:00.000Z' }, false)).toBeNull();
+  });
+
+  it('waits for the plan', () => {
+    expect(shareReminderDelayMs({ ...base, planSavedAt: null }, false)).toBeNull();
     expect(shareReminderDelayMs({ ...base, status: 'WRAPPING_UP' }, false)).toBeNull();
   });
 });
@@ -157,5 +166,43 @@ describe('shareReminderMinutes', () => {
     expect(shareReminderMinutes({ NODE_ENV: 'development' })).toBe(5);
     expect(shareReminderMinutes({ NODE_ENV: 'development', DEEP_WORK_SHARE_REMINDER_MINUTES: '1' })).toBe(1);
     expect(shareReminderMinutes({ NODE_ENV: 'production', DEEP_WORK_SHARE_REMINDER_MINUTES: '1' })).toBe(5);
+  });
+});
+
+describe('sessionSteps', () => {
+  const base = {
+    status: 'ACTIVE' as const,
+    plan: null,
+    checkInDoneAt: null,
+    checkInSkipped: false,
+    screenShareStartedAt: null,
+    nextScreenCheckAt: null,
+  };
+
+  it('unlocks check-in, plan and share one after another', () => {
+    expect(sessionSteps(base)).toEqual({ checkIn: 'current', plan: 'locked', share: 'locked', summary: 'locked' });
+    const checkedIn = { ...base, checkInDoneAt: '2026-11-27T03:04:00.000Z' };
+    expect(sessionSteps(checkedIn)).toEqual({ checkIn: 'done', plan: 'current', share: 'locked', summary: 'locked' });
+    const planned = { ...checkedIn, plan: 'Send 5 applications' };
+    expect(sessionSteps(planned)).toEqual({ checkIn: 'done', plan: 'done', share: 'current', summary: 'locked' });
+    expect(sessionSteps({ ...planned, screenShareStartedAt: '2026-11-27T03:20:00.000Z' }).share).toBe('done');
+  });
+
+  it('skips check-in without a partner pod', () => {
+    expect(sessionSteps({ ...base, checkInSkipped: true })).toMatchObject({ checkIn: 'done', plan: 'current' });
+  });
+
+  it('opens the summary with the wrap-up, whatever else is left', () => {
+    expect(sessionSteps({ ...base, status: 'WRAPPING_UP' })).toEqual({
+      checkIn: 'locked',
+      plan: 'locked',
+      share: 'locked',
+      summary: 'current',
+    });
+    expect(sessionSteps({ ...base, status: 'COMPLETED', plan: 'x' }).summary).toBe('done');
+  });
+
+  it('starts the wrap-up 5 minutes before the end', () => {
+    expect(new Date(wrapUpStartsAt('2026-11-27T05:00:00.000Z')).toISOString()).toBe('2026-11-27T04:55:00.000Z');
   });
 });

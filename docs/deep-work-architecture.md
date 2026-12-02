@@ -148,11 +148,10 @@ A session nobody wraps up stays `WRAPPING_UP`. Step 4 (the Slack bot) will nudge
 7. Checks stop when the session wraps up. `/end` also clears any pending choice.
 
 **Required sharing.** With LiveKit set up, screen sharing is required for the first 30 minutes: while a session is `ACTIVE` and its first screen check hasn't happened (`firstCheckOnTrack` is null; `screenShareRequired` in `app/lib/deep-work/sessions.ts`). After that check, on track or not, sharing is the student's choice.
-- **Chat lock:** while sharing is required and they aren't sharing, the room page replaces the chat box with a "Share your screen" panel, and `POST /messages` answers 403.
-- **Stopping early:** stopping before the first check locks the chat again until they reshare. The check schedule is kept.
+- **No chat lock:** sharing never locks the AI chat (Utsab's decision, December 2026). The room's step 3 asks for it instead, with the reminder below.
 - **Always allowed:** End session and the summary step never need sharing.
 - **Closing the page:** the page sends a `stopped` beacon so the server knows sharing ended.
-- **Reminder chime:** if they still haven't shared 5 minutes after joining, the page plays the beeping alarm once (`shareReminderDelayMs`). `DEEP_WORK_SHARE_REMINDER_MINUTES` shortens this, and the matching Slack reminder, for local testing.
+- **Reminder chime:** if they still haven't shared 5 minutes after saving their plan (`planSavedAt`), the page plays the beeping alarm once (`shareReminderDelayMs`). `DEEP_WORK_SHARE_REMINDER_MINUTES` shortens this, and the matching Slack reminder, for local testing.
 
 
 For local testing, `DEEP_WORK_SCREEN_CHECK_MINUTES=3` (ignored in production) shortens the interval, and frames come every interval ÷ 6.
@@ -169,7 +168,7 @@ The app doesn't poll every minute. Future messages are queued in Slack with `cha
 |---|---|---|---|
 | **Pre-session reminder** (`PRE_SESSION`) | 30 minutes before each slot | The daily cron (`/api/cron/deep-work-reminders`, 15:00 UTC) for sessions in the next 36 hours, and `PUT /schedule` when slots change | The student drops that slot |
 | **Not joined yet** (`NO_SHOW`) | 5 minutes after each slot starts | Queued together with the pre-session reminder | They join the session (`POST /sessions/join`), or drop that slot |
-| **Share reminder** (`SHARE_REMINDER`) | 5 minutes after joining, if not sharing | `POST /sessions/join` (only when LiveKit is set up) | Screen sharing starts (`POST /screen-share` with `started`) |
+| **Share reminder** (`SHARE_REMINDER`) | 5 minutes after the first plan is saved, if not sharing | `POST /messages` via `onPlanSaved` (only when LiveKit is set up) | Screen sharing starts (`POST /screen-share` with `started`) |
 | **Drift nudge** | Right away, when the 30-minute check finds them off their plan | `POST /screen-check` (first check only) | n/a, sent immediately |
 | **Summary nudge** (`SUMMARY_NUDGE`) | 5 minutes after the session's scheduled end | `POST /sessions/join` | The summary is saved (`POST /messages` in the summary phase) |
 | **Summary DM** | When the summary is saved | `POST /messages` | n/a, sent immediately |
@@ -190,7 +189,7 @@ Shortly after sessions end, a cron checks each signup's most recent ended occurr
 
 *Code: `app/instructor/dashboard/components/DeepWorkPanel.tsx`, `app/api/instructor/students/[userId]/deep-work/route.ts`, `app/lib/deep-work/instructor-view.ts`*
 
-Each student card in the instructor **Users** tab has a **Deep Work** button. It expands a panel with the student's standing slots, counts (attended, absences, on track at the 30-minute check out of sessions checked), and a newest-first list of sessions and absences. Each session shows whether the student shared their screen (and how many minutes after joining, from `screenShareStartedAt`), its plan, summary and the `firstCheckOnTrack` result; each absence notes if its email didn't go out. Sessions joined more than 10 minutes after the start (`DEEP_WORK_LATE_GRACE_MINUTES`) show as **Late** and are counted separately, though they still count as attended. Practice sessions are listed but left out of the counts.
+Each student card in the instructor **Users** tab has a **Deep Work** button. It expands a panel with the student's standing slots, counts (attended, absences, on track at the 30-minute check out of sessions checked), and a newest-first list of sessions and absences. Each session shows whether the student shared their screen (and how many minutes after joining, from `screenShareStartedAt`), its plan, summary and the `firstCheckOnTrack` result; each absence notes if its email didn't go out. Sessions joined more than 10 minutes after the start (`DEEP_WORK_LATE_GRACE_MINUTES`) show as **Late** and are counted separately, though they still count as attended. Sessions where the student clicked End session more than 2 minutes before the automatic wrap-up at end minus 5 (`DEEP_WORK_EARLY_END_GRACE_MINUTES`, measured from `wrapUpAt`) show an **Ended early** badge with the minutes before the scheduled end and the time they ended, and are counted as "Ended early". Practice sessions are listed but left out of the counts.
 
 ### 10. Monthly notes and action items (AI memory)
 
@@ -261,6 +260,19 @@ The first-join notice tells students that instructors can read pod chat, and the
 - **Chat log**: the whole pod chat, including the text of removed messages (greyed, with who removed them). Instructors who can edit get a remove button. It opens from the Rooms tab, from a report, and from the "Pod chat" link on each session in a student's Deep Work panel. That panel also shows the session's partner.
 - **Reports**: the 20 newest student reports, with the reported message and reason, and whether the Slack alert went out.
 - Mute, remove and message removal need an instructor who can edit student data (`canInstructorMutateUserData`). Read-only instructors can watch and read.
+
+### 15. Four-step room
+
+*Code: `components/deep-work-steps.tsx`, `components/deep-work-room.tsx`, `sessionSteps` and `wrapUpStartsAt` in `app/lib/deep-work/sessions.ts`, `app/api/deep-work/sessions/[id]/check-in/route.ts`*
+
+The room's right column is four stacked step cards. Each is locked (greyed, says when it opens), current (open, blue border) or done (one line with a check). `sessionSteps(session)` works out the states on both server and page.
+
+1. **Check in with your partner.** The first 10 minutes (`CHECK_IN_MINUTES`) are for saying hi and sharing goals. Each student ticks their own box ("We checked in", or "Move on to my plan" with no partner); the partner's box isn't shown. They can tick it any time; after 10 minutes the card nudges them. `POST /sessions/[id]/check-in` sets `DeepWorkSession.checkInDoneAt`. The step is skipped (`checkInSkipped`) when LiveKit isn't set up or an instructor removed them from their pod. Until it's done, `POST /messages` answers 409 during the planning phase.
+2. **Plan with your AI host.** The AI chat. Once the plan is saved the card shrinks to show just the plan, with a link to reopen the chat (to change the plan or message the host). The first saved plan sets `planSavedAt`.
+3. **Share your screen.** Opens once a plan exists. The share reminder (page beeps and Slack) fires 5 minutes after `planSavedAt` if they haven't shared. Done once they've shared at least once (`screenShareStartedAt`). When a screen check asks "keep sharing or turn it off?", this card reopens with the host's message and the two buttons.
+4. **Summary.** Opens 5 minutes before the end (`WRAP_UP_LEAD_MINUTES`, `wrapUpStartsAt`): the page calls `/end` then, so the trumpet fanfare and the summary question come at T-5 instead of at the end. The AI chat moves into this card, showing only messages from wrap-up on (`wrapUpAt`), and after the summary it shows the saved summary. With a partner, the card suggests asking them how their session went (optional).
+
+Pod chat moved out of the right column into a collapsible "Pod chat" section at the bottom of the partner card. Instructors see a "Checked in with partner" badge on each session in a student's Deep Work panel.
 
 ## One-week skips and moves
 

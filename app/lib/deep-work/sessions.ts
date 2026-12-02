@@ -28,28 +28,64 @@ export function sessionPhase(session: {
   return session.plan ? 'working' : 'planning';
 }
 
-/** Chime if a student who must share still hasn't, this long after joining. */
+/** Chime if a student who must share still hasn't, this long after their plan was saved (step 3 opened). */
 export const SHARE_REMINDER_MINUTES = 5;
 
-/** Minutes before the share reminder. DEEP_WORK_SHARE_REMINDER_MINUTES shortens it for local testing (ignored in production). */
+/** Step 1: the first minutes of the session are for checking in with the partner. */
+export const CHECK_IN_MINUTES = 10;
+/** Step 4: the wrap-up (summary) starts this long before the scheduled end. */
+export const WRAP_UP_LEAD_MINUTES = 5;
+
+/** When the room switches to the summary on its own. */
+export function wrapUpStartsAt(scheduledEnd: string | Date): number {
+  return new Date(scheduledEnd).getTime() - WRAP_UP_LEAD_MINUTES * 60_000;
+}
+
+export type StepState = 'locked' | 'current' | 'done';
+
+/**
+ * The room's four steps, in order: check in with your partner, plan with the host, share
+ * your screen, summary. Steps 1-3 unlock one after another; step 4 opens with the wrap-up
+ * (5 minutes before the end, or End clicked). Each student moves on their own.
+ */
+export function sessionSteps(
+  session: Pick<
+    DeepWorkSessionView,
+    'status' | 'plan' | 'checkInDoneAt' | 'checkInSkipped' | 'screenShareStartedAt' | 'nextScreenCheckAt'
+  >
+): { checkIn: StepState; plan: StepState; share: StepState; summary: StepState } {
+  const wrapping = session.status !== 'ACTIVE';
+  const checkedIn = Boolean(session.checkInDoneAt) || session.checkInSkipped;
+  const planned = Boolean(session.plan);
+  const shared = Boolean(session.screenShareStartedAt || session.nextScreenCheckAt);
+  return {
+    checkIn: checkedIn ? 'done' : wrapping ? 'locked' : 'current',
+    plan: planned ? 'done' : checkedIn && !wrapping ? 'current' : 'locked',
+    share: shared ? 'done' : planned && !wrapping ? 'current' : 'locked',
+    summary: session.status === 'COMPLETED' ? 'done' : wrapping ? 'current' : 'locked',
+  };
+}
+
+/** Minutes after the plan before the share reminder. DEEP_WORK_SHARE_REMINDER_MINUTES shortens it for local testing (ignored in production). */
 export function shareReminderMinutes(env: NodeJS.ProcessEnv = process.env): number {
   const override = Number(env.DEEP_WORK_SHARE_REMINDER_MINUTES);
   return env.NODE_ENV !== 'production' && Number.isFinite(override) && override > 0 ? override : SHARE_REMINDER_MINUTES;
 }
 
 /**
- * Milliseconds until the "you haven't shared yet" chime, or null when it doesn't apply:
- * sharing isn't required, they're sharing now, or they already shared once this session
- * (a scheduled screen check means sharing started at some point).
+ * Milliseconds until the "you haven't shared yet" chime, counted from when the plan was
+ * saved (step 3 opened), or null when it doesn't apply: no plan yet, sharing isn't
+ * required, they're sharing now, or they already shared once this session.
  */
 export function shareReminderDelayMs(
-  session: Pick<DeepWorkSessionView, 'status' | 'shareRequired' | 'nextScreenCheckAt' | 'startedAt'>,
+  session: Pick<DeepWorkSessionView, 'status' | 'shareRequired' | 'nextScreenCheckAt' | 'screenShareStartedAt' | 'planSavedAt'>,
   sharingNow: boolean,
   now = Date.now(),
   reminderMs = SHARE_REMINDER_MINUTES * 60_000
 ): number | null {
-  if (session.status !== 'ACTIVE' || !session.shareRequired || sharingNow || session.nextScreenCheckAt) return null;
-  return Math.max(0, Date.parse(session.startedAt) + reminderMs - now);
+  if (session.status !== 'ACTIVE' || !session.shareRequired || sharingNow) return null;
+  if (session.nextScreenCheckAt || session.screenShareStartedAt || !session.planSavedAt) return null;
+  return Math.max(0, Date.parse(session.planSavedAt) + reminderMs - now);
 }
 
 export function roomNameForSession(sessionId: string): string {
@@ -97,12 +133,12 @@ export type OpenerNotes = { url: string; attemptedItems: string[] };
 export function openingMessage(
   name: string | null | undefined,
   scheduledEnd: Date,
-  requireShare = false,
+  withPartner = false,
   notes: OpenerNotes | null = null
 ): string {
   const hello = firstName(name) ? `Hi ${firstName(name)}!` : 'Hi!';
-  const share = requireShare
-    ? 'First, click Share screen. The app requires screen sharing for the first 30 minutes. '
+  const share = withPartner
+    ? 'Once you have checked in with your partner (step 1), tell me your plan here. After that you will share your screen. '
     : '';
   const ask =
     'What do you plan to get done in this session? The more specific, the better, ' +
@@ -170,8 +206,16 @@ export type DeepWorkSessionView = {
   pendingShareChoice: boolean;
   /** The 30-minute check's result: true on track, false drifted, null not checked yet */
   firstCheckOnTrack: boolean | null;
-  /** The chat is locked until the student shares (see screenShareRequired) */
+  /** Sharing is still expected: the share reminder applies (see screenShareRequired) */
   shareRequired: boolean;
+  /** When sharing first started this session */
+  screenShareStartedAt: string | null;
+  /** Step 1 ticked */
+  checkInDoneAt: string | null;
+  /** Step 1 doesn't apply: no partners without LiveKit, or an instructor removed them from their pod */
+  checkInSkipped: boolean;
+  /** When the plan was first saved (step 2 done) */
+  planSavedAt: string | null;
 };
 
 /** What GET /api/deep-work/sessions/[id] and the session actions return. */
@@ -182,7 +226,7 @@ export type DeepWorkSessionPayload = {
   livekitConfigured: boolean;
   /** How often the browser keeps a frame and sends a screen check */
   screenCheck: { checkIntervalMs: number; frameIntervalMs: number };
-  /** How long after joining the "you haven't shared yet" reminder fires */
+  /** How long after the plan is saved the "you haven't shared yet" reminder fires */
   shareReminderMs: number;
 };
 
@@ -201,9 +245,12 @@ type SessionRow = {
   nextScreenCheckAt?: Date | null;
   pendingShareChoice?: boolean;
   firstCheckOnTrack?: boolean | null;
+  screenShareStartedAt?: Date | null;
+  checkInDoneAt?: Date | null;
+  planSavedAt?: Date | null;
 };
 
-type ViewExtras = { shareRequired?: boolean };
+type ViewExtras = { shareRequired?: boolean; checkInSkipped?: boolean };
 
 type MessageRow = { id: string; role: DeepWorkMessageRole; content: string; createdAt: Date };
 
@@ -226,6 +273,10 @@ export function toSessionView(row: SessionRow, extras: ViewExtras = {}): DeepWor
     pendingShareChoice: row.pendingShareChoice ?? false,
     firstCheckOnTrack: row.firstCheckOnTrack ?? null,
     shareRequired: extras.shareRequired ?? false,
+    screenShareStartedAt: row.screenShareStartedAt?.toISOString() ?? null,
+    checkInDoneAt: row.checkInDoneAt?.toISOString() ?? null,
+    checkInSkipped: extras.checkInSkipped ?? false,
+    planSavedAt: row.planSavedAt?.toISOString() ?? null,
   };
 }
 

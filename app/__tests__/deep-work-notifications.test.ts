@@ -12,6 +12,7 @@ import {
   matchSlackUser,
   slackLookupEmail,
   onScreenShareStarted,
+  onPlanSaved,
   onSessionJoined,
   onSummarySaved,
   preSessionText,
@@ -184,7 +185,7 @@ describe('session messages', () => {
     startedAt: new Date('2026-11-27T01:55:00Z'),
   };
 
-  it('queues the share reminder 5 minutes after joining and the summary nudge 5 minutes after the end', async () => {
+  it('on join, queues only the summary nudge 5 minutes after the end (the share reminder waits for the plan)', async () => {
     process.env.LIVEKIT_URL = 'wss://x';
     process.env.LIVEKIT_API_KEY = 'k';
     process.env.LIVEKIT_API_SECRET = 's';
@@ -192,7 +193,6 @@ describe('session messages', () => {
     db.user.findUnique.mockResolvedValue({ email: 'sam@example.com', slackUserId: 'U1' });
     await onSessionJoined(session, client as never);
     expect(client.scheduleMessage.mock.calls.map((c) => [c[1].slice(0, 20), (c[2] as Date).toISOString()])).toEqual([
-      ['You joined your Deep', '2026-11-27T02:00:00.000Z'],
       ['Your Deep Work sessi', '2026-11-27T04:05:00.000Z'],
     ]);
     delete process.env.LIVEKIT_API_KEY;
@@ -211,10 +211,38 @@ describe('session messages', () => {
     expect(client.deleteScheduledMessage).toHaveBeenCalledWith('D1', 'QN');
   });
 
-  it('skips the share reminder when screen sharing is not set up', async () => {
-    const client = fakeClient();
-    await onSessionJoined(session, client as never);
-    expect(client.scheduleMessage).toHaveBeenCalledTimes(1);
+  describe('onPlanSaved', () => {
+    const planned = {
+      ...session,
+      planSavedAt: new Date('2026-11-27T02:12:00Z'),
+      screenShareStartedAt: null,
+      nextScreenCheckAt: null,
+    };
+
+    it('queues the share reminder 5 minutes after the plan is saved', async () => {
+      process.env.LIVEKIT_URL = 'wss://x';
+      process.env.LIVEKIT_API_KEY = 'k';
+      process.env.LIVEKIT_API_SECRET = 's';
+      const client = fakeClient();
+      db.user.findUnique.mockResolvedValue({ email: 'sam@example.com', slackUserId: 'U1' });
+      await onPlanSaved(planned, client as never);
+      expect(client.scheduleMessage.mock.calls.map((c) => [c[1].slice(0, 25), (c[2] as Date).toISOString()])).toEqual([
+        ['Your Deep Work plan is se', '2026-11-27T02:17:00.000Z'],
+      ]);
+      expect(db.deepWorkSlackMessage.create.mock.calls[0][0].data).toMatchObject({ kind: 'SHARE_REMINDER', sessionId: 's1' });
+
+      client.scheduleMessage.mockClear();
+      await onPlanSaved({ ...planned, screenShareStartedAt: new Date('2026-11-27T02:05:00Z') }, client as never);
+      expect(client.scheduleMessage).not.toHaveBeenCalled();
+      delete process.env.LIVEKIT_API_KEY;
+      delete process.env.LIVEKIT_API_SECRET;
+    });
+
+    it('skips the share reminder when screen sharing is not set up', async () => {
+      const client = fakeClient();
+      await onPlanSaved(planned, client as never);
+      expect(client.scheduleMessage).not.toHaveBeenCalled();
+    });
   });
 
   it('cancels the share reminder once sharing starts', async () => {

@@ -4,10 +4,17 @@
  * one-week skips and moves.
  */
 import { DeepWorkSessionStatus } from '@prisma/client';
+import { WRAP_UP_LEAD_MINUTES } from '@/app/lib/deep-work/sessions';
 import { getDeepWorkSlot, slotLabel, sortSlotKeys } from '@/app/lib/deep-work/slots';
 
 /** Joining more than this many minutes after the scheduled start counts as late. */
 export const DEEP_WORK_LATE_GRACE_MINUTES = 10;
+
+/**
+ * Wrap-up starts on its own 5 minutes before the end. Ending more than this many minutes
+ * before that (clicking End session) counts as ending early.
+ */
+export const DEEP_WORK_EARLY_END_GRACE_MINUTES = 2;
 
 export type DeepWorkHistoryEntry =
   | {
@@ -37,6 +44,11 @@ export type DeepWorkHistoryEntry =
       partnerNames: string[];
       /** An instructor removed them from the pod */
       removedFromPod: boolean;
+      /** They ticked step 1, "We checked in" with their partner */
+      checkedIn: boolean;
+      /** They clicked End session early: when, and how many minutes before the scheduled end; null if not early */
+      endedEarlyAt: string | null;
+      endedEarlyMinutes: number | null;
     }
   | {
       kind: 'absence';
@@ -71,6 +83,8 @@ export type InstructorDeepWorkView = {
     absences: number;
     /** Attended sessions joined more than DEEP_WORK_LATE_GRACE_MINUTES after the start */
     late: number;
+    /** Attended sessions the student ended early (End session before the automatic wrap-up) */
+    endedEarly: number;
     /** Attended sessions where the student turned on screen sharing */
     sharedScreen: number;
     /** Sessions judged on track at the 30-minute check, out of `checked` */
@@ -103,6 +117,9 @@ export function buildInstructorDeepWorkView(input: {
     podId?: string | null;
     partnerNames?: string[];
     podRemovedAt?: Date | null;
+    checkInDoneAt?: Date | null;
+    /** When the session moved to wrap-up: automatic at end minus 5 minutes, or End session */
+    wrapUpAt?: Date | null;
   }[];
   absences: { id: string; slotKey: string; occurrenceStart: Date; emailedAt: Date | null }[];
   overrides?: {
@@ -124,6 +141,12 @@ export function buildInstructorDeepWorkView(input: {
     const minutes = Math.floor((s.startedAt.getTime() - s.scheduledStart.getTime()) / 60_000);
     return minutes > DEEP_WORK_LATE_GRACE_MINUTES ? minutes : null;
   };
+  const earlyMinutes = (s: (typeof input.sessions)[number]) => {
+    if (!s.wrapUpAt) return null;
+    const autoWrapUp = s.scheduledEnd.getTime() - WRAP_UP_LEAD_MINUTES * 60_000;
+    if (s.wrapUpAt.getTime() >= autoWrapUp - DEEP_WORK_EARLY_END_GRACE_MINUTES * 60_000) return null;
+    return Math.round((s.scheduledEnd.getTime() - s.wrapUpAt.getTime()) / 60_000);
+  };
   const sessions: DeepWorkHistoryEntry[] = input.sessions.map((s) => ({
     kind: 'session',
     id: s.id,
@@ -144,6 +167,9 @@ export function buildInstructorDeepWorkView(input: {
     podId: s.podId ?? null,
     partnerNames: s.partnerNames ?? [],
     removedFromPod: Boolean(s.podRemovedAt),
+    checkedIn: Boolean(s.checkInDoneAt),
+    endedEarlyAt: earlyMinutes(s) !== null ? s.wrapUpAt!.toISOString() : null,
+    endedEarlyMinutes: earlyMinutes(s),
   }));
   const absences: DeepWorkHistoryEntry[] = input.absences.map((a) => ({
     kind: 'absence',
@@ -178,6 +204,7 @@ export function buildInstructorDeepWorkView(input: {
       attended: real.length,
       absences: absences.length,
       late: real.filter((s) => lateMinutes(s) !== null).length,
+      endedEarly: real.filter((s) => earlyMinutes(s) !== null).length,
       sharedScreen: real.filter(shared).length,
       onTrack: checked.filter((s) => s.firstCheckOnTrack).length,
       checked: checked.length,

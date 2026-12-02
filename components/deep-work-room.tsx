@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { ArrowLeft, Brain, Loader2, MonitorUp, MonitorX, Send, Square } from 'lucide-react';
+import { ArrowLeft, Brain, ChevronDown, ChevronUp, Loader2, MonitorUp, MonitorX, Send, Square } from 'lucide-react';
 import {
   createLocalAudioTrack,
   createLocalScreenTracks,
@@ -18,7 +18,12 @@ import {
 } from 'livekit-client';
 import type { DeepWorkPodPayload } from '@/app/lib/deep-work/pods';
 import type { DeepWorkSessionPayload } from '@/app/lib/deep-work/sessions';
-import { MAX_STUDENT_MESSAGE_CHARS, shareReminderDelayMs } from '@/app/lib/deep-work/sessions';
+import {
+  MAX_STUDENT_MESSAGE_CHARS,
+  sessionSteps,
+  shareReminderDelayMs,
+  wrapUpStartsAt,
+} from '@/app/lib/deep-work/sessions';
 import {
   buildContactSheet,
   captureFrame,
@@ -29,6 +34,7 @@ import {
 } from '@/components/deep-work-screen-frames';
 import { EnlargedScreen, PartnerCard, PodNotice, ReportDialog, type PartnerLive, type PodAudioControls } from '@/components/deep-work-partner';
 import { PodChatPanel } from '@/components/deep-work-pod-chat';
+import { CheckInStep, ShareStep, StepCard, SummaryStep } from '@/components/deep-work-steps';
 import {
   markPodMessageRemoved,
   mergePodMessage,
@@ -123,6 +129,8 @@ export default function DeepWorkRoom({ sessionId }: { sessionId: string }) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
+  /** After the plan is saved, step 2 shrinks to the plan; the student can reopen the chat */
+  const [planChatOpen, setPlanChatOpen] = useState(false);
   const [ending, setEnding] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
@@ -797,14 +805,33 @@ export default function DeepWorkRoom({ sessionId }: { sessionId: string }) {
     }
   }, [sessionId, apply]);
 
-  // When the 2 hours run out, the host asks for the summary on its own.
+  // 5 minutes before the end, step 4 opens: the host asks for the summary on its own.
   const remainingMs = data ? Date.parse(data.session.scheduledEnd) - now : 0;
+  const wrapUpInMs = data ? wrapUpStartsAt(data.session.scheduledEnd) - now : 0;
   useEffect(() => {
-    if (data?.session.status === 'ACTIVE' && remainingMs <= 0 && !autoEndSent.current) {
+    if (data?.session.status === 'ACTIVE' && wrapUpInMs <= 0 && !autoEndSent.current) {
       autoEndSent.current = true;
       void endSession();
     }
-  }, [data?.session.status, remainingMs, endSession]);
+  }, [data?.session.status, wrapUpInMs, endSession]);
+
+  // Step 1: tick "We checked in".
+  const [checkInBusy, setCheckInBusy] = useState(false);
+  const [checkInError, setCheckInError] = useState<string | null>(null);
+  const checkIn = useCallback(async () => {
+    setCheckInBusy(true);
+    setCheckInError(null);
+    try {
+      const res = await fetch(`/api/deep-work/sessions/${encodeURIComponent(sessionId)}/check-in`, { method: 'POST' });
+      const payload = await readJson(res);
+      if (!res.ok) throw new Error(payload.error || 'Could not save your check-in.');
+      apply(payload);
+    } catch (err) {
+      setCheckInError(err instanceof Error ? err.message : 'Could not save your check-in.');
+    } finally {
+      setCheckInBusy(false);
+    }
+  }, [sessionId, apply]);
 
   async function sendMessage(event: React.FormEvent) {
     event.preventDefault();
@@ -849,9 +876,91 @@ export default function DeepWorkRoom({ sessionId }: { sessionId: string }) {
   }
 
   const { session, messages, livekitConfigured } = data;
-  const showPodTab = Boolean(pod?.enabled && (pod.state !== 'solo' || podMessages.length > 0));
-  // Required sharing: until a check finds them on track, the chat waits for a screen share.
-  const chatLocked = session.shareRequired && session.status === 'ACTIVE' && livekitConfigured && !sharing;
+  const steps = sessionSteps(session);
+  const withPartner = pod?.state === 'paired';
+  // Step 2 is the AI host chat until the plan is saved, then just the plan (the chat can be
+  // reopened). From wrap-up on, the chat moves to step 4 for the summary.
+  const chatState = steps.plan === 'locked' && session.status !== 'ACTIVE' ? 'done' : steps.plan;
+  const shareState = !livekitConfigured && steps.plan === 'done' ? 'done' : steps.share;
+  const inSummary = session.status !== 'ACTIVE';
+  const showPlanChat = !inSummary && (chatState === 'current' || (chatState === 'done' && planChatOpen));
+  const wrapUpMs = session.wrapUpAt ? Date.parse(session.wrapUpAt) - 1000 : null;
+  const planMessages = wrapUpMs === null ? messages : messages.filter((m) => Date.parse(m.createdAt) < wrapUpMs);
+  const summaryMessages = wrapUpMs === null ? [] : messages.filter((m) => Date.parse(m.createdAt) >= wrapUpMs);
+  const lastHostMessage = [...messages].reverse().find((m) => m.role === 'AI') ?? null;
+  const podChatPanel = (
+    <PodChatPanel
+      messages={podMessages}
+      you={pod?.you ?? ''}
+      paired={pod?.state === 'paired' || instructorHere}
+      canSend={!finished}
+      onSend={sendPodMessage}
+      onReport={(message) => setReporting({ identity: message.authorIdentity, message })}
+      hidden={hidden}
+    />
+  );
+  const hostChat = (list: typeof messages, withRef: boolean) => (
+    <>
+            <div className="flex-1 overflow-y-auto show-scrollbar px-4 py-3 space-y-3">
+              {list.map((m) => (
+                <div key={m.id} className={`flex ${m.role === 'STUDENT' ? 'justify-end' : 'justify-start'}`}>
+                  <div
+                    className={`max-w-[85%] rounded-lg px-3 py-2 text-sm whitespace-pre-wrap ${
+                      m.role === 'STUDENT' ? 'bg-electric-blue text-white' : 'bg-gray-100 text-gray-900'
+                    }`}
+                  >
+                    <Linkified text={m.content} light={m.role === 'STUDENT'} />
+                  </div>
+                </div>
+              ))}
+              {sending && (
+                <div className="flex justify-start">
+                  <div className="rounded-lg px-3 py-2 bg-gray-100 text-gray-500 text-sm inline-flex items-center gap-2">
+                    <Loader2 className="w-4 h-4 animate-spin" /> Thinking…
+                  </div>
+                </div>
+              )}
+              {withRef && <div ref={chatEndRef} />}
+            </div>
+            {chatError && (
+              <p className="mx-4 mb-2 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800">{chatError}</p>
+            )}
+            {finished ? (
+              <div className="border-t border-gray-200 px-4 py-3 text-sm text-gray-600">
+                Session finished. Nice work.{' '}
+                <Link href="/dashboard" className="font-semibold text-electric-blue">
+                  Back to dashboard
+                </Link>
+              </div>
+            ) : (
+              <form onSubmit={sendMessage} className="border-t border-gray-200 p-3 flex items-end gap-2">
+                <textarea
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault();
+                      e.currentTarget.form?.requestSubmit();
+                    }
+                  }}
+                  maxLength={MAX_STUDENT_MESSAGE_CHARS}
+                  rows={2}
+                  placeholder={placeholder}
+                  disabled={sending}
+                  className="flex-1 resize-none rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-electric-blue focus:ring-electric-blue"
+                />
+                <button
+                  type="submit"
+                  disabled={sending || !draft.trim()}
+                  aria-label="Send"
+                  className="inline-flex items-center justify-center w-10 h-10 rounded-lg bg-electric-blue text-white hover:opacity-90 disabled:opacity-50"
+                >
+                  <Send className="w-4 h-4" />
+                </button>
+              </form>
+            )}
+    </>
+  );
   const placeholder =
     phase === 'planning'
       ? 'What will you get done this session?'
@@ -900,6 +1009,12 @@ export default function DeepWorkRoom({ sessionId }: { sessionId: string }) {
               onReport={(identity) => setReporting({ identity, message: null })}
               audio={audioControls}
               instructorHere={instructorHere}
+              chat={{
+                open: chatTab === 'pod',
+                unread: podUnread,
+                onToggle: () => switchChatTab(chatTab === 'pod' ? 'host' : 'pod'),
+                panel: podChatPanel,
+              }}
             />}
           {pod?.removedByInstructor && !finished && (
             <p className="rounded-lg border border-gray-200 bg-gray-50 px-4 py-3 text-sm text-gray-700">
@@ -951,154 +1066,107 @@ export default function DeepWorkRoom({ sessionId }: { sessionId: string }) {
           </section>
           </div>
 
-          <section className="bg-white border border-gray-200 rounded-lg flex flex-col h-[70vh] lg:h-[calc(100dvh-var(--navbar-height)-120px)]">
-            {showPodTab && (
-              <div className="flex border-b border-gray-200 text-sm font-semibold" role="tablist">
-                {(['host', 'pod'] as const).map((tab) => (
-                  <button
-                    key={tab}
-                    type="button"
-                    role="tab"
-                    aria-selected={chatTab === tab}
-                    onClick={() => switchChatTab(tab)}
-                    className={`flex-1 px-4 py-2.5 inline-flex items-center justify-center gap-2 border-b-2 ${
-                      chatTab === tab ? 'border-electric-blue text-gray-900' : 'border-transparent text-gray-500 hover:text-gray-800'
-                    }`}
-                  >
-                    {tab === 'host' ? 'AI host' : 'Pod'}
-                    {tab === 'pod' && podUnread && (
-                      <span className="w-2 h-2 rounded-full bg-red-500" aria-label="New messages" />
-                    )}
-                  </button>
-                ))}
-              </div>
-            )}
-            {showPodTab && chatTab === 'pod' ? (
-              <PodChatPanel
-                messages={podMessages}
-                you={pod?.you ?? ''}
-                paired={pod?.state === 'paired' || instructorHere}
-                canSend={!finished}
-                onSend={sendPodMessage}
-                onReport={(message) => setReporting({ identity: message.authorIdentity, message })}
-                hidden={hidden}
+          <div className="flex flex-col gap-3 lg:h-[calc(100dvh-var(--navbar-height)-120px)] min-h-0">
+            <StepCard
+              n={1}
+              title="Check in with your partner"
+              state={steps.checkIn}
+              lockedNote="Skipped"
+              doneNote={session.checkInSkipped ? 'Skipped' : 'Checked in'}
+            >
+              <CheckInStep
+                pod={pod}
+                scheduledStart={session.scheduledStart}
+                now={now}
+                busy={checkInBusy}
+                error={checkInError}
+                onCheckIn={() => void checkIn()}
               />
+            </StepCard>
+            <StepCard
+              n={2}
+              title="Plan with your AI host"
+              state={chatState}
+              lockedNote="Unlocks after step 1"
+              doneNote={showPlanChat ? null : 'Plan saved'}
+              keepOpen
+              grow={showPlanChat}
+            >
+            {showPlanChat ? (
+              hostChat(planMessages, true)
             ) : (
-            <>
-            {(session.plan || session.summary) && (
-              <div className="border-b border-gray-200 px-4 py-3 text-sm space-y-1">
-                {session.plan && (
+              chatState === 'done' && (
+                <div className="px-4 py-3 text-sm space-y-2">
                   <p>
-                    <span className="font-semibold text-gray-900">Plan:</span> <span className="text-gray-700">{session.plan}</span>
+                    <span className="font-semibold text-gray-900">Your plan:</span>{' '}
+                    <span className="text-gray-700">{session.plan ?? 'No plan was set.'}</span>
                   </p>
-                )}
-                {session.summary && (
-                  <p>
-                    <span className="font-semibold text-gray-900">Summary:</span>{' '}
-                    <span className="text-gray-700">{session.summary}</span>
-                  </p>
-                )}
-              </div>
-            )}
-            <div className="flex-1 overflow-y-auto show-scrollbar px-4 py-3 space-y-3">
-              {messages.map((m) => (
-                <div key={m.id} className={`flex ${m.role === 'STUDENT' ? 'justify-end' : 'justify-start'}`}>
-                  <div
-                    className={`max-w-[85%] rounded-lg px-3 py-2 text-sm whitespace-pre-wrap ${
-                      m.role === 'STUDENT' ? 'bg-electric-blue text-white' : 'bg-gray-100 text-gray-900'
-                    }`}
-                  >
-                    <Linkified text={m.content} light={m.role === 'STUDENT'} />
-                  </div>
                 </div>
-              ))}
-              {sending && (
-                <div className="flex justify-start">
-                  <div className="rounded-lg px-3 py-2 bg-gray-100 text-gray-500 text-sm inline-flex items-center gap-2">
-                    <Loader2 className="w-4 h-4 animate-spin" /> Thinking…
+              )
+            )}
+            {chatState === 'done' && !inSummary && (
+              <button
+                type="button"
+                onClick={() => setPlanChatOpen((o) => !o)}
+                className="mx-4 mb-3 inline-flex items-center gap-1 self-start text-xs font-semibold text-electric-blue hover:underline"
+              >
+                {planChatOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                {planChatOpen ? 'Hide the chat' : 'Change your plan or message your host'}
+              </button>
+            )}
+            </StepCard>
+            <StepCard
+              n={3}
+              title="Share your screen"
+              state={shareState}
+              lockedNote="Unlocks after your plan"
+              doneNote={!livekitConfigured ? 'Not set up on this server' : sharing ? 'Sharing' : 'Shared'}
+              keepOpen={session.pendingShareChoice && session.status === 'ACTIVE'}
+            >
+              {shareState === 'current' && (
+                <ShareStep sharing={sharing} busy={shareBusy} withPartner={withPartner} onShare={() => void startSharing()} />
+              )}
+              {session.pendingShareChoice && session.status === 'ACTIVE' && (
+                <div className="px-4 py-3 space-y-2">
+                  {lastHostMessage && (
+                    <div className="rounded-lg px-3 py-2 bg-gray-100 text-gray-900 text-sm whitespace-pre-wrap">
+                      <Linkified text={lastHostMessage.content} light={false} />
+                    </div>
+                  )}
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => answerShareChoice('keep')}
+                      disabled={choiceBusy}
+                      className="px-3 py-1.5 rounded-lg text-sm font-semibold bg-electric-blue text-white hover:opacity-90 disabled:opacity-50"
+                    >
+                      Keep sharing for another {Math.round(data.screenCheck.checkIntervalMs / 60_000)} minutes
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => answerShareChoice('turn_off')}
+                      disabled={choiceBusy}
+                      className="px-3 py-1.5 rounded-lg text-sm font-semibold border border-gray-300 hover:bg-gray-100 disabled:opacity-50"
+                    >
+                      Turn screen sharing off
+                    </button>
                   </div>
                 </div>
               )}
-              <div ref={chatEndRef} />
-            </div>
-            {session.pendingShareChoice && session.status === 'ACTIVE' && (
-              <div className="mx-4 mb-2 flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => answerShareChoice('keep')}
-                  disabled={choiceBusy}
-                  className="px-3 py-1.5 rounded-lg text-sm font-semibold bg-electric-blue text-white hover:opacity-90 disabled:opacity-50"
-                >
-                  Keep sharing for another {Math.round(data.screenCheck.checkIntervalMs / 60_000)} minutes
-                </button>
-                <button
-                  type="button"
-                  onClick={() => answerShareChoice('turn_off')}
-                  disabled={choiceBusy}
-                  className="px-3 py-1.5 rounded-lg text-sm font-semibold border border-gray-300 hover:bg-gray-100 disabled:opacity-50"
-                >
-                  Turn screen sharing off
-                </button>
-              </div>
-            )}
-            {chatError && (
-              <p className="mx-4 mb-2 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800">{chatError}</p>
-            )}
-            {finished ? (
-              <div className="border-t border-gray-200 px-4 py-3 text-sm text-gray-600">
-                Session finished. Nice work.{' '}
-                <Link href="/dashboard" className="font-semibold text-electric-blue">
-                  Back to dashboard
-                </Link>
-              </div>
-            ) : chatLocked ? (
-              <div className="border-t border-gray-200 px-4 py-4 text-sm bg-blue-50">
-                <p className="font-semibold text-gray-900">
-                  {session.nextScreenCheckAt ? 'Share your screen to continue' : 'Share your screen to start'}
-                </p>
-                <p className="text-gray-600 mt-1">
-                  The app requires screen-sharing for the first 30 minutes.
-                </p>
-                <button
-                  type="button"
-                  onClick={startSharing}
-                  disabled={shareBusy}
-                  className="mt-3 inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold bg-electric-blue text-white hover:opacity-90 disabled:opacity-50"
-                >
-                  {shareBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <MonitorUp className="w-4 h-4" />}
-                  Share screen
-                </button>
-              </div>
-            ) : (
-              <form onSubmit={sendMessage} className="border-t border-gray-200 p-3 flex items-end gap-2">
-                <textarea
-                  value={draft}
-                  onChange={(e) => setDraft(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey) {
-                      e.preventDefault();
-                      e.currentTarget.form?.requestSubmit();
-                    }
-                  }}
-                  maxLength={MAX_STUDENT_MESSAGE_CHARS}
-                  rows={2}
-                  placeholder={placeholder}
-                  disabled={sending}
-                  className="flex-1 resize-none rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-electric-blue focus:ring-electric-blue"
-                />
-                <button
-                  type="submit"
-                  disabled={sending || !draft.trim()}
-                  aria-label="Send"
-                  className="inline-flex items-center justify-center w-10 h-10 rounded-lg bg-electric-blue text-white hover:opacity-90 disabled:opacity-50"
-                >
-                  <Send className="w-4 h-4" />
-                </button>
-              </form>
-            )}
-            </>
-            )}
-          </section>
+            </StepCard>
+            <StepCard
+              n={4}
+              title="Summary"
+              state={steps.summary}
+              lockedNote={`Opens at ${pacificTime(new Date(wrapUpStartsAt(session.scheduledEnd)).toISOString())} PT`}
+              doneNote="Summary saved"
+              keepOpen
+              grow
+            >
+              <SummaryStep withPartner={withPartner} done={finished} summary={session.summary} />
+              {inSummary && hostChat(summaryMessages, true)}
+            </StepCard>
+          </div>
         </div>
       </div>
       {enlarged && (

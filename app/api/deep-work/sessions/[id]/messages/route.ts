@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { actionItemsForHost, markItemsAttempted } from '@/app/lib/deep-work/action-items';
 import { anthropicConfigured, runHostTurn } from '@/app/lib/deep-work/ai-host';
-import { onSummarySaved } from '@/app/lib/deep-work/notifications';
-import { findOwnSession, isShareRequired, sessionPayload, studentIdForRequest } from '@/app/lib/deep-work/session-store';
+import { onPlanSaved, onSummarySaved } from '@/app/lib/deep-work/notifications';
+import { checkInPending, findOwnSession, sessionPayload, studentIdForRequest } from '@/app/lib/deep-work/session-store';
 import { sessionPhase, sessionSlotLabel, validateStudentMessage } from '@/app/lib/deep-work/sessions';
 import { prisma } from '@/db';
 
@@ -22,11 +22,9 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
     if (phase === 'done') {
       return NextResponse.json({ error: 'This session is finished.' }, { status: 409 });
     }
-    if (!session.screenShareOn && (await isShareRequired(session))) {
-      return NextResponse.json(
-        { error: 'Share your screen to keep chatting. The app requires screen sharing for the first 30 minutes.' },
-        { status: 403 }
-      );
+    // Step 2 opens after step 1. Screen sharing never locks the chat.
+    if (checkInPending(session)) {
+      return NextResponse.json({ error: 'Check in with your partner first (step 1).' }, { status: 409 });
     }
     const body = await request.json().catch(() => null);
     const invalid = validateStudentMessage(body?.content);
@@ -75,7 +73,7 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
           ? { summary: turn.summary, status: 'COMPLETED' as const, endedAt: now }
           : {}
         : turn.plan
-          ? { plan: turn.plan, planActionItemIds: turn.actionItemIds }
+          ? { plan: turn.plan, planActionItemIds: turn.actionItemIds, ...(session.planSavedAt ? {} : { planSavedAt: now }) }
           : {}),
       // The host suggests notes action items at most once per session.
       ...(turn.suggestedItems && !turn.plan && !session.planNudgedAt ? { planNudgedAt: now } : {}),
@@ -100,6 +98,10 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
 
     if (phase === 'summary' && turn.summary) {
       await onSummarySaved(session, turn.summary);
+    }
+    // First plan saved: step 3 (share your screen) opens, and the share reminder counts from now.
+    if (phase !== 'summary' && turn.plan && !session.planSavedAt) {
+      await onPlanSaved({ ...session, planSavedAt: now });
     }
 
     return NextResponse.json(await sessionPayload(id));

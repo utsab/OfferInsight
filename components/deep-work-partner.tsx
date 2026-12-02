@@ -1,7 +1,24 @@
 "use client"
 
 import { useEffect, useRef, useState } from 'react';
-import { Eye, EyeOff, Flag, Headphones, Loader2, Maximize2, Mic, MicOff, MonitorUp, Users, Volume2, VolumeX, X } from 'lucide-react';
+import {
+  ChevronDown,
+  ChevronUp,
+  Eye,
+  EyeOff,
+  Flag,
+  Headphones,
+  Loader2,
+  Maximize2,
+  MessageSquare,
+  Mic,
+  MicOff,
+  MonitorUp,
+  Users,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
 import type { RemoteVideoTrack } from 'livekit-client';
 import type { DeepWorkPodPayload } from '@/app/lib/deep-work/pods';
 
@@ -65,6 +82,7 @@ export function PartnerCard({
   onReport,
   audio,
   instructorHere = false,
+  chat,
 }: {
   pod: DeepWorkPodPayload;
   live: Record<string, PartnerLive>;
@@ -73,6 +91,8 @@ export function PartnerCard({
   audio: PodAudioControls;
   /** An instructor dropped in on the pod */
   instructorHere?: boolean;
+  /** Pod chat, collapsible at the bottom of the card */
+  chat?: { open: boolean; unread: boolean; onToggle: () => void; panel: React.ReactNode };
 }) {
   if (!pod.enabled || pod.state === 'solo') return null;
   const title = pod.partners.length > 1 ? 'Your partners' : 'Your partner';
@@ -146,7 +166,7 @@ export function PartnerCard({
       {pod.state === 'waiting_for_start' && (
         <p className="text-sm text-gray-600">
           You&apos;ll be paired with a random partner when the session starts at {pacificTime(pod.pairsAtIso)} PT.
-          Plan with the host in the meantime.
+          Check in once they arrive, or move on to your plan.
         </p>
       )}
       {pod.state === 'waiting_for_partner' && (
@@ -234,6 +254,23 @@ export function PartnerCard({
               </div>
             );
           })}
+        </div>
+      )}
+      {chat && (
+        <div className="mt-3 border-t border-gray-200 pt-3">
+          <button
+            type="button"
+            onClick={chat.onToggle}
+            className="w-full flex items-center justify-between gap-2 text-sm font-semibold text-gray-800"
+            aria-expanded={chat.open}
+          >
+            <span className="inline-flex items-center gap-2">
+              <MessageSquare className="w-4 h-4 text-electric-blue" /> Pod chat
+              {chat.unread && <span className="w-2 h-2 rounded-full bg-red-500" aria-label="New messages" />}
+            </span>
+            {chat.open ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+          </button>
+          {chat.open && <div className="mt-2 h-72 flex flex-col border border-gray-200 rounded-lg overflow-hidden">{chat.panel}</div>}
         </div>
       )}
     </section>

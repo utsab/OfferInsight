@@ -325,6 +325,10 @@ model DeepWorkSession {
   /// The pod (pair or trio) this session works in; null before pairing or when alone in the slot
   podId          String?
   pod            DeepWorkPod?          @relation(fields: [podId], references: [id], onDelete: SetNull)
+  /// Step 1 of the room: the student ticked "We checked in" with their partner
+  checkInDoneAt  DateTime?
+  /// When the host first saved a plan (step 2 done); the share reminder counts from here
+  planSavedAt    DateTime?
   /// An instructor removed the student from their pod; they finish the session solo (podId is kept for the record)
   podRemovedAt   DateTime?
   /// Username of the instructor who removed them

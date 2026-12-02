@@ -6,7 +6,7 @@
  * Messages:
  * - PRE_SESSION: 30 minutes before each slot (queued by the daily cron and on slot changes)
  * - NO_SHOW: 5 minutes after a slot starts, queued with PRE_SESSION, cancelled when they join
- * - SHARE_REMINDER: 5 minutes after joining, cancelled as soon as screen sharing starts
+ * - SHARE_REMINDER: 5 minutes after the plan is saved (step 3 opens), cancelled as soon as screen sharing starts
  * - drift nudge: sent right away when the 30-minute check finds them off their plan
  * - SUMMARY_NUDGE: 5 minutes after the session ends, cancelled when the summary is saved
  * - summary DM: their summary, sent when they save it
@@ -58,8 +58,8 @@ export function noShowText(slotKey: string, url = appUrl()): string {
 
 export function shareReminderText(sessionId: string, url = appUrl()): string {
   return (
-    "You joined your Deep Work session but haven't shared your screen yet. " +
-    `The app requires screen sharing for the first 30 minutes: ${url}/deep-work/${sessionId}`
+    "Your Deep Work plan is set, but you haven't shared your screen yet (step 3). " +
+    `The app requires screen sharing for your first 30 minutes of work: ${url}/deep-work/${sessionId}`
   );
 }
 
@@ -263,25 +263,14 @@ export async function syncPreSessionReminders(
 type JoinedSession = { id: string; userId: string; slotKey: string; scheduledStart: Date; scheduledEnd: Date; startedAt: Date };
 
 /**
- * On join: cancel the "you haven't joined" nudge for this slot, and queue the share
- * reminder and the end-of-session summary nudge.
+ * On join: cancel the "you haven't joined" nudge for this slot, and queue the
+ * end-of-session summary nudge. (The share reminder waits for the plan: onPlanSaved.)
  */
 export async function onSessionJoined(session: JoinedSession, client = slackClient()) {
   await safely(
     'join messages',
     async (c) => {
       await cancel(c, { userId: session.userId, kind: 'NO_SHOW', occurrenceStart: session.scheduledStart });
-      if (livekitConfig()) {
-        await queue(c, {
-          userId: session.userId,
-          kind: 'SHARE_REMINDER',
-          slotKey: session.slotKey,
-          occurrenceStart: session.scheduledStart,
-          sessionId: session.id,
-          text: shareReminderText(session.id),
-          postAt: new Date(session.startedAt.getTime() + shareReminderMinutes() * 60_000),
-        });
-      }
       await queue(c, {
         userId: session.userId,
         kind: 'SUMMARY_NUDGE',
@@ -292,6 +281,39 @@ export async function onSessionJoined(session: JoinedSession, client = slackClie
         postAt: new Date(session.scheduledEnd.getTime() + SUMMARY_NUDGE_MINUTES * 60_000),
       });
     },
+    client
+  );
+}
+
+/**
+ * The first plan was saved, so step 3 (share your screen) is open: queue the share
+ * reminder 5 minutes out, unless they already shared this session.
+ */
+export async function onPlanSaved(
+  session: {
+    id: string;
+    userId: string;
+    slotKey: string;
+    scheduledStart: Date;
+    planSavedAt: Date;
+    screenShareStartedAt: Date | null;
+    nextScreenCheckAt: Date | null;
+  },
+  client = slackClient()
+) {
+  if (!livekitConfig() || session.screenShareStartedAt || session.nextScreenCheckAt) return;
+  await safely(
+    'share reminder',
+    (c) =>
+      queue(c, {
+        userId: session.userId,
+        kind: 'SHARE_REMINDER',
+        slotKey: session.slotKey,
+        occurrenceStart: session.scheduledStart,
+        sessionId: session.id,
+        text: shareReminderText(session.id),
+        postAt: new Date(session.planSavedAt.getTime() + shareReminderMinutes() * 60_000),
+      }),
     client
   );
 }

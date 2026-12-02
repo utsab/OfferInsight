@@ -16,6 +16,11 @@ jest.mock('@/db', () => ({
     $transaction: jest.fn((ops: Promise<unknown>[]) => Promise.all(ops)),
   },
 }));
+jest.mock('@/app/lib/deep-work/notifications', () => ({
+  onPlanSaved: jest.fn(() => Promise.resolve()),
+  onSummarySaved: jest.fn(() => Promise.resolve()),
+  onSessionJoined: jest.fn(() => Promise.resolve()),
+}));
 jest.mock('@/app/lib/api-user-helper', () => ({ getUserIdForRequest: jest.fn() }));
 jest.mock('@/app/lib/deep-work/ai-host', () => ({ runHostTurn: jest.fn(), anthropicConfigured: jest.fn(() => true) }));
 jest.mock('@/app/lib/deep-work/action-items', () => ({
@@ -29,6 +34,8 @@ import { NextRequest } from 'next/server';
 import { POST as join } from '@/app/api/deep-work/sessions/join/route';
 import { POST as postMessage } from '@/app/api/deep-work/sessions/[id]/messages/route';
 import { POST as end } from '@/app/api/deep-work/sessions/[id]/end/route';
+import { POST as checkIn } from '@/app/api/deep-work/sessions/[id]/check-in/route';
+import { onPlanSaved } from '@/app/lib/deep-work/notifications';
 import { getUserIdForRequest } from '@/app/lib/api-user-helper';
 import { runHostTurn } from '@/app/lib/deep-work/ai-host';
 import { actionItemsForHost, markItemsAttempted, syncMentoringNotes } from '@/app/lib/deep-work/action-items';
@@ -180,7 +187,18 @@ describe('POST /api/deep-work/sessions/[id]/messages', () => {
     expect(res.status).toBe(200);
     expect(mockHost.mock.calls[0][0].phase).toBe('planning');
     expect(db.deepWorkMessage.create).toHaveBeenCalledWith({ data: { sessionId: 's1', role: 'STUDENT', content: 'Send 5 applications' } });
-    expect(db.deepWorkSession.update).toHaveBeenCalledWith({ where: { id: 's1' }, data: { plan: 'Send 5 applications', planActionItemIds: [] } });
+    expect(db.deepWorkSession.update).toHaveBeenCalledWith({ where: { id: 's1' }, data: { plan: 'Send 5 applications', planActionItemIds: [], planSavedAt: expect.any(Date) } });
+    expect((onPlanSaved as jest.Mock).mock.calls[0][0]).toMatchObject({ id: 's1', planSavedAt: expect.any(Date) });
+  });
+
+  it('keeps the first planSavedAt when the plan changes later', async () => {
+    const first = new Date('2026-11-27T02:10:00Z');
+    db.deepWorkSession.findUnique.mockResolvedValue(sessionRow({ plan: 'Old', planSavedAt: first }));
+    db.deepWorkSession.findUniqueOrThrow.mockResolvedValue(sessionRow({ plan: 'New' }));
+    mockHost.mockResolvedValue({ actionItemIds: [], suggestedItems: false, reply: 'OK.', plan: 'New', summary: null });
+    await postMessage(req(`${BASE}/s1/messages`, { content: 'New' }), params('s1'));
+    expect(db.deepWorkSession.update.mock.calls[0][0].data).toEqual({ plan: 'New', planActionItemIds: [] });
+    expect(onPlanSaved).not.toHaveBeenCalled();
   });
 
   it('completes the session when the summary is captured', async () => {
@@ -199,7 +217,7 @@ describe('POST /api/deep-work/sessions/[id]/messages', () => {
     mockHost.mockResolvedValue({ reply: 'Go.', plan: 'Watch the video', summary: null, actionItemIds: ['i1'], suggestedItems: false });
     await postMessage(req(`${BASE}/s1/messages`, { content: 'Watch the video' }), params('s1'));
     expect(mockHost.mock.calls[0][0]).toMatchObject({ actionItems: items, itemsSuggested: false });
-    expect(db.deepWorkSession.update.mock.calls[0][0].data).toEqual({ plan: 'Watch the video', planActionItemIds: ['i1'] });
+    expect(db.deepWorkSession.update.mock.calls[0][0].data).toEqual({ plan: 'Watch the video', planActionItemIds: ['i1'], planSavedAt: expect.any(Date) });
     expect(mockMark.mock.calls[0][0]).toMatchObject({ userId: 'user-1', sessionId: 's1', itemIds: ['i1'], note: 'Session plan: Watch the video' });
   });
 
@@ -219,7 +237,7 @@ describe('POST /api/deep-work/sessions/[id]/messages', () => {
     mockHost.mockResolvedValue({ reply: 'OK, go.', plan: 'LeetCode', summary: null, actionItemIds: [], suggestedItems: true });
     await postMessage(req(`${BASE}/s1/messages`, { content: 'I will keep my plan' }), params('s1'));
     expect(mockHost.mock.calls[0][0].itemsSuggested).toBe(true);
-    expect(db.deepWorkSession.update.mock.calls[0][0].data).toEqual({ plan: 'LeetCode', planActionItemIds: [] });
+    expect(db.deepWorkSession.update.mock.calls[0][0].data).toEqual({ plan: 'LeetCode', planActionItemIds: [], planSavedAt: expect.any(Date) });
   });
 
   it('marks items from the summary attempted', async () => {
@@ -260,7 +278,7 @@ describe('POST /api/deep-work/sessions/[id]/messages', () => {
   });
 });
 
-describe('required screen sharing', () => {
+describe('partner check-in (step 1)', () => {
   beforeEach(() => {
     process.env.LIVEKIT_URL = 'wss://x.livekit.cloud';
     process.env.LIVEKIT_API_KEY = 'k';
@@ -272,32 +290,51 @@ describe('required screen sharing', () => {
     delete process.env.LIVEKIT_API_SECRET;
   });
 
-  it('blocks chat until the student shares', async () => {
-    db.deepWorkSession.findUnique.mockResolvedValue(sessionRow({ screenShareOn: false }));
+  it('blocks the AI chat until the student checks in', async () => {
+    db.deepWorkSession.findUnique.mockResolvedValue(sessionRow({ checkInDoneAt: null }));
     const res = await postMessage(req(`${BASE}/s1/messages`, { content: 'hi' }), params('s1'));
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(409);
     expect(mockHost).not.toHaveBeenCalled();
   });
 
-  it('allows chat while sharing', async () => {
-    db.deepWorkSession.findUnique.mockResolvedValue(sessionRow({ screenShareOn: true }));
+  it('allows the AI chat after check-in, without screen sharing', async () => {
+    db.deepWorkSession.findUnique.mockResolvedValue(sessionRow({ checkInDoneAt: new Date(), screenShareOn: false }));
     db.deepWorkSession.findUniqueOrThrow.mockResolvedValue(sessionRow());
     mockHost.mockResolvedValue({ actionItemIds: [], suggestedItems: false, reply: 'ok', plan: null, summary: null });
     expect((await postMessage(req(`${BASE}/s1/messages`, { content: 'hi' }), params('s1'))).status).toBe(200);
   });
 
-  it('allows chat without sharing after the 30-minute check, even if they drifted', async () => {
-    db.deepWorkSession.findUnique.mockResolvedValue(sessionRow({ screenShareOn: false, firstCheckOnTrack: false }));
+  it('skips the check-in for a student removed from their pod', async () => {
+    db.deepWorkSession.findUnique.mockResolvedValue(sessionRow({ checkInDoneAt: null, podRemovedAt: new Date() }));
     db.deepWorkSession.findUniqueOrThrow.mockResolvedValue(sessionRow());
     mockHost.mockResolvedValue({ actionItemIds: [], suggestedItems: false, reply: 'ok', plan: null, summary: null });
     expect((await postMessage(req(`${BASE}/s1/messages`, { content: 'hi' }), params('s1'))).status).toBe(200);
   });
 
   it('never blocks the summary step', async () => {
-    db.deepWorkSession.findUnique.mockResolvedValue(sessionRow({ status: 'WRAPPING_UP', screenShareOn: false }));
+    db.deepWorkSession.findUnique.mockResolvedValue(sessionRow({ status: 'WRAPPING_UP', checkInDoneAt: null }));
     db.deepWorkSession.findUniqueOrThrow.mockResolvedValue(sessionRow({ status: 'WRAPPING_UP' }));
     mockHost.mockResolvedValue({ actionItemIds: [], suggestedItems: false, reply: 'What did you finish?', plan: null, summary: null });
     expect((await postMessage(req(`${BASE}/s1/messages`, { content: 'done' }), params('s1'))).status).toBe(200);
+  });
+
+  it('records the check-in once', async () => {
+    db.deepWorkSession.findUnique.mockResolvedValue(sessionRow({ checkInDoneAt: null }));
+    db.deepWorkSession.findUniqueOrThrow.mockResolvedValue(sessionRow({ checkInDoneAt: new Date() }));
+    expect((await checkIn(req(`${BASE}/s1/check-in`), params('s1'))).status).toBe(200);
+    expect(db.deepWorkSession.update.mock.calls[0][0]).toEqual({ where: { id: 's1' }, data: { checkInDoneAt: expect.any(Date) } });
+
+    db.deepWorkSession.update.mockClear();
+    db.deepWorkSession.findUnique.mockResolvedValue(sessionRow({ checkInDoneAt: new Date() }));
+    await checkIn(req(`${BASE}/s1/check-in`), params('s1'));
+    expect(db.deepWorkSession.update).not.toHaveBeenCalled();
+  });
+
+  it('refuses a check-in after the session is done, or on someone else\'s session', async () => {
+    db.deepWorkSession.findUnique.mockResolvedValue(sessionRow({ status: 'COMPLETED' }));
+    expect((await checkIn(req(`${BASE}/s1/check-in`), params('s1'))).status).toBe(409);
+    db.deepWorkSession.findUnique.mockResolvedValue(sessionRow({ userId: 'user-2' }));
+    expect((await checkIn(req(`${BASE}/s1/check-in`), params('s1'))).status).toBe(404);
   });
 });
 
