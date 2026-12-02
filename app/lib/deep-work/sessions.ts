@@ -66,8 +66,16 @@ export function sessionSteps(
   };
 }
 
-/** Minutes after the plan before the share reminder. DEEP_WORK_SHARE_REMINDER_MINUTES shortens it for local testing (ignored in production). */
-export function shareReminderMinutes(env: NodeJS.ProcessEnv = process.env): number {
+/** Practice sessions remind after 1 minute, in production too, so the flow is quick to test. */
+export const PRACTICE_SHARE_REMINDER_MINUTES = 1;
+
+/**
+ * Minutes after the plan before the share reminder. Practice sessions always use
+ * PRACTICE_SHARE_REMINDER_MINUTES. DEEP_WORK_SHARE_REMINDER_MINUTES shortens real sessions
+ * for local testing (ignored in production).
+ */
+export function shareReminderMinutes(slotKey?: string | null, env: NodeJS.ProcessEnv = process.env): number {
+  if (slotKey === PRACTICE_SLOT_KEY) return PRACTICE_SHARE_REMINDER_MINUTES;
   const override = Number(env.DEEP_WORK_SHARE_REMINDER_MINUTES);
   return env.NODE_ENV !== 'production' && Number.isFinite(override) && override > 0 ? override : SHARE_REMINDER_MINUTES;
 }

@@ -163,9 +163,15 @@ describe('shareReminderDelayMs', () => {
 describe('shareReminderMinutes', () => {
   it('is 5 minutes, shortened by the local override outside production', () => {
     const { shareReminderMinutes } = jest.requireActual('../lib/deep-work/sessions');
-    expect(shareReminderMinutes({ NODE_ENV: 'development' })).toBe(5);
-    expect(shareReminderMinutes({ NODE_ENV: 'development', DEEP_WORK_SHARE_REMINDER_MINUTES: '1' })).toBe(1);
-    expect(shareReminderMinutes({ NODE_ENV: 'production', DEEP_WORK_SHARE_REMINDER_MINUTES: '1' })).toBe(5);
+    expect(shareReminderMinutes(null, { NODE_ENV: 'development' })).toBe(5);
+    expect(shareReminderMinutes(null, { NODE_ENV: 'development', DEEP_WORK_SHARE_REMINDER_MINUTES: '1' })).toBe(1);
+    expect(shareReminderMinutes(null, { NODE_ENV: 'production', DEEP_WORK_SHARE_REMINDER_MINUTES: '1' })).toBe(5);
+  });
+
+  it('is 1 minute for practice sessions, in production too', () => {
+    const { shareReminderMinutes } = jest.requireActual('../lib/deep-work/sessions');
+    expect(shareReminderMinutes('practice', { NODE_ENV: 'production' })).toBe(1);
+    expect(shareReminderMinutes('thu-18', { NODE_ENV: 'production' })).toBe(5);
   });
 });
 

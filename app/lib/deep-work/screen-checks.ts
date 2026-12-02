@@ -6,7 +6,7 @@
  */
 import Anthropic from '@anthropic-ai/sdk';
 import { DEEP_WORK_AI_MODEL, anthropicClient } from '@/app/lib/deep-work/ai-host';
-import { pacificClockTime } from '@/app/lib/deep-work/sessions';
+import { PRACTICE_SLOT_KEY, pacificClockTime } from '@/app/lib/deep-work/sessions';
 
 export const SCREEN_CHECK_INTERVAL_MINUTES = 30;
 export const FRAMES_PER_CHECK = 6;
@@ -20,16 +20,22 @@ export type ScreenCheckTiming = {
   frameIntervalMs: number;
 };
 
+/** Practice sessions check every 2 minutes, in production too, so the flow is quick to test. */
+export const PRACTICE_SCREEN_CHECK_MINUTES = 2;
+
 /**
- * 30-minute checks with a frame every 5 minutes. For local testing,
- * DEEP_WORK_SCREEN_CHECK_MINUTES (ignored in production) shortens the interval.
+ * 30-minute checks with a frame every 5 minutes. Practice sessions (slotKey "practice")
+ * always use PRACTICE_SCREEN_CHECK_MINUTES. For local testing,
+ * DEEP_WORK_SCREEN_CHECK_MINUTES (ignored in production) shortens real sessions too.
  */
-export function screenCheckTiming(env: NodeJS.ProcessEnv = process.env): ScreenCheckTiming {
+export function screenCheckTiming(slotKey?: string | null, env: NodeJS.ProcessEnv = process.env): ScreenCheckTiming {
   const override = Number(env.DEEP_WORK_SCREEN_CHECK_MINUTES);
   const minutes =
-    env.NODE_ENV !== 'production' && Number.isFinite(override) && override > 0
-      ? override
-      : SCREEN_CHECK_INTERVAL_MINUTES;
+    slotKey === PRACTICE_SLOT_KEY
+      ? PRACTICE_SCREEN_CHECK_MINUTES
+      : env.NODE_ENV !== 'production' && Number.isFinite(override) && override > 0
+        ? override
+        : SCREEN_CHECK_INTERVAL_MINUTES;
   const checkIntervalMs = Math.round(minutes * 60_000);
   return { checkIntervalMs, frameIntervalMs: Math.round(checkIntervalMs / FRAMES_PER_CHECK) };
 }

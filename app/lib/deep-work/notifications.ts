@@ -312,7 +312,7 @@ export async function onPlanSaved(
         occurrenceStart: session.scheduledStart,
         sessionId: session.id,
         text: shareReminderText(session.id),
-        postAt: new Date(session.planSavedAt.getTime() + shareReminderMinutes() * 60_000),
+        postAt: new Date(session.planSavedAt.getTime() + shareReminderMinutes(session.slotKey) * 60_000),
       }),
     client
   );

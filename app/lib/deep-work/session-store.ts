@@ -70,7 +70,7 @@ export async function sessionPayload(sessionId: string): Promise<DeepWorkSession
     }),
     messages: session.messages.map(toMessageView),
     livekitConfigured: livekitConfig() !== null,
-    screenCheck: screenCheckTiming(),
-    shareReminderMs: shareReminderMinutes() * 60_000,
+    screenCheck: screenCheckTiming(session.slotKey),
+    shareReminderMs: shareReminderMinutes(session.slotKey) * 60_000,
   };
 }
