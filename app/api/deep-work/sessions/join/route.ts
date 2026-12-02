@@ -74,7 +74,7 @@ async function pairNow(sessionId: string) {
 /**
  * Join the student's current Deep Work session (from 10 minutes before a slot starts
  * until it ends). Body `{ practice: true }` starts a practice session instead, only
- * when DEEP_WORK_PRACTICE_MODE=true outside production. Returns `{ sessionId }`.
+ * when DEEP_WORK_PRACTICE_MODE=true. Returns `{ sessionId }`.
  */
 export async function POST(request: NextRequest) {
   try {
