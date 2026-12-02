@@ -80,7 +80,7 @@ The slot list itself lives in code, not in Postgres, so adding or moving a slot 
    - **A row exists** (a refresh or a second tab): it reuses it, so a student has one session per slot per week.
 5. The route returns `{ sessionId }`, and the browser navigates to **Session room** (`/deep-work/<sessionId>`).
 
-With `DEEP_WORK_PRACTICE_MODE=true` (outside production only), the card also offers "Start practice session". It sends `POST /join` with `{ practice: true }`, which creates a 2-hour session starting now.
+With `DEEP_WORK_PRACTICE_MODE=true` (production included, so every student sees it while it's on), the card also offers "Start practice session". It sends `POST /join` with `{ practice: true }`, which creates a 2-hour session starting now.
 
 ### 3. Planning, working and chatting with the AI host
 

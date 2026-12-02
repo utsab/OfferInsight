@@ -46,9 +46,9 @@ describe('join window', () => {
 });
 
 describe('practiceModeEnabled', () => {
-  it('needs the flag and a non-production environment', () => {
+  it('follows the flag alone, in production too', () => {
     expect(practiceModeEnabled({ NODE_ENV: 'development', DEEP_WORK_PRACTICE_MODE: 'true' } as NodeJS.ProcessEnv)).toBe(true);
-    expect(practiceModeEnabled({ NODE_ENV: 'production', DEEP_WORK_PRACTICE_MODE: 'true' } as NodeJS.ProcessEnv)).toBe(false);
+    expect(practiceModeEnabled({ NODE_ENV: 'production', DEEP_WORK_PRACTICE_MODE: 'true' } as NodeJS.ProcessEnv)).toBe(true);
     expect(practiceModeEnabled({ NODE_ENV: 'development' } as NodeJS.ProcessEnv)).toBe(false);
   });
 });
