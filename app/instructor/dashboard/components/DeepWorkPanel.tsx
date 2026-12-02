@@ -62,6 +62,7 @@ function SessionBadges({ entry }: { entry: Extract<DeepWorkHistoryEntry, { kind:
       ) : (
         (ended || entry.status === 'COMPLETED') && <Badge tone="red">Never shared screen</Badge>
       )}
+      {entry.stoppedSharingEarly && <Badge tone="amber">Stopped sharing early</Badge>}
       {entry.checkedIn && <Badge tone="green">Checked in with partner</Badge>}
       {entry.firstCheckOnTrack === true && <Badge tone="green">On track at 30 min</Badge>}
       {entry.firstCheckOnTrack === false && <Badge tone="amber">Drifted at 30 min</Badge>}

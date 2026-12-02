@@ -139,6 +139,7 @@ describe('shareReminderDelayMs', () => {
     nextScreenCheckAt: null,
     screenShareStartedAt: null,
     planSavedAt: '2026-11-27T03:00:00.000Z',
+    screenShareStoppedAt: null,
   };
   const at = (iso: string) => Date.parse(iso);
 
@@ -152,6 +153,13 @@ describe('shareReminderDelayMs', () => {
     expect(shareReminderDelayMs({ ...base, nextScreenCheckAt: '2026-11-27T03:40:00.000Z' }, false)).toBeNull();
     expect(shareReminderDelayMs({ ...base, shareRequired: false }, false)).toBeNull();
     expect(shareReminderDelayMs({ ...base, screenShareStartedAt: '2026-11-27T02:58:00.000Z' }, false)).toBeNull();
+  });
+
+  it('counts down to 2 minutes after they stop sharing during the first 30 minutes', () => {
+    const stopped = { ...base, screenShareStartedAt: '2026-11-27T03:05:00.000Z', nextScreenCheckAt: '2026-11-27T03:35:00.000Z', screenShareStoppedAt: '2026-11-27T03:10:00.000Z' };
+    expect(shareReminderDelayMs(stopped, false, at('2026-11-27T03:10:20Z'))).toBe(100_000);
+    expect(shareReminderDelayMs(stopped, true, at('2026-11-27T03:10:20Z'))).toBeNull();
+    expect(shareReminderDelayMs({ ...stopped, shareRequired: false }, false)).toBeNull();
   });
 
   it('waits for the plan', () => {

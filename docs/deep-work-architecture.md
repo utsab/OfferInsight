@@ -148,6 +148,7 @@ A session nobody wraps up stays `WRAPPING_UP`. Step 4 (the Slack bot) will nudge
 7. Checks stop when the session wraps up. `/end` also clears any pending choice.
 
 **Required sharing.** With LiveKit set up, screen sharing is required for the first 30 minutes: while a session is `ACTIVE` and its first screen check hasn't happened (`firstCheckOnTrack` is null; `screenShareRequired` in `app/lib/deep-work/sessions.ts`). After that check, on track or not, sharing is the student's choice.
+- **Stopping early:** stopping during the first 30 minutes (before the first check) sets `screenShareStoppedAt` and, the first time, `stoppedSharingEarlyAt`. Two minutes later the page beeps and a Slack `SHARE_STOPPED` nudge goes out, unless they reshare first (resharing clears `screenShareStoppedAt` and cancels the nudge). Each new early stop beeps and nudges again. Instructors see a **Stopped sharing early** badge on the session. The 30-minute check runs only while sharing, so it waits until they reshare.
 - **No chat lock:** sharing never locks the AI chat (Utsab's decision, December 2026). The room's step 3 asks for it instead, with the reminder below.
 - **Always allowed:** End session and the summary step never need sharing.
 - **Closing the page:** the page sends a `stopped` beacon so the server knows sharing ended.
@@ -168,6 +169,7 @@ The app doesn't poll every minute. Future messages are queued in Slack with `cha
 |---|---|---|---|
 | **Pre-session reminder** (`PRE_SESSION`) | 30 minutes before each slot | The daily cron (`/api/cron/deep-work-reminders`, 15:00 UTC) for sessions in the next 36 hours, and `PUT /schedule` when slots change | The student drops that slot |
 | **Not joined yet** (`NO_SHOW`) | 5 minutes after each slot starts | Queued together with the pre-session reminder | They join the session (`POST /sessions/join`), or drop that slot |
+| **Stopped sharing** (`SHARE_STOPPED`) | 2 minutes after they stop sharing during the first 30 minutes | `POST /screen-share` with `stopped` | Screen sharing starts again |
 | **Share reminder** (`SHARE_REMINDER`) | 5 minutes after the first plan is saved, if not sharing | `POST /messages` via `onPlanSaved` (only when LiveKit is set up) | Screen sharing starts (`POST /screen-share` with `started`) |
 | **Drift nudge** | Right away, when the 30-minute check finds them off their plan | `POST /screen-check` (first check only) | n/a, sent immediately |
 | **Summary nudge** (`SUMMARY_NUDGE`) | 5 minutes after the session's scheduled end | `POST /sessions/join` | The summary is saved (`POST /messages` in the summary phase) |

@@ -13,6 +13,7 @@ import {
   slackLookupEmail,
   onScreenShareStarted,
   onPlanSaved,
+  onScreenShareStoppedEarly,
   onSessionJoined,
   onSummarySaved,
   preSessionText,
@@ -211,6 +212,16 @@ describe('session messages', () => {
     expect(client.deleteScheduledMessage).toHaveBeenCalledWith('D1', 'QN');
   });
 
+  it('nudges 2 minutes after an early stop', async () => {
+    const client = fakeClient();
+    db.user.findUnique.mockResolvedValue({ email: 'sam@example.com', slackUserId: 'U1' });
+    await onScreenShareStoppedEarly(session, new Date('2026-11-27T02:20:00Z'), client as never);
+    expect(client.scheduleMessage.mock.calls.map((c) => [c[1].slice(0, 30), (c[2] as Date).toISOString()])).toEqual([
+      ['You stopped sharing your scree', '2026-11-27T02:22:00.000Z'],
+    ]);
+    expect(db.deepWorkSlackMessage.create.mock.calls[0][0].data).toMatchObject({ kind: 'SHARE_STOPPED', sessionId: 's1' });
+  });
+
   describe('onPlanSaved', () => {
     const planned = {
       ...session,
@@ -249,7 +260,7 @@ describe('session messages', () => {
     const client = fakeClient();
     db.deepWorkSlackMessage.findMany.mockResolvedValue([{ id: 'm1', slackChannel: 'D1', slackMessageId: 'Q1' }]);
     await onScreenShareStarted('s1', client as never);
-    expect(db.deepWorkSlackMessage.findMany.mock.calls[0][0].where).toMatchObject({ sessionId: 's1', kind: 'SHARE_REMINDER' });
+    expect(db.deepWorkSlackMessage.findMany.mock.calls[0][0].where).toMatchObject({ sessionId: 's1', kind: { in: ['SHARE_REMINDER', 'SHARE_STOPPED'] } });
     expect(client.deleteScheduledMessage).toHaveBeenCalledWith('D1', 'Q1');
   });
 

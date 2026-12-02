@@ -38,6 +38,7 @@ export async function GET(_request: NextRequest, context: { params: Promise<{ us
           podRemovedAt: true,
           checkInDoneAt: true,
           wrapUpAt: true,
+          stoppedSharingEarlyAt: true,
           pod: { select: { sessions: { select: { userId: true, user: { select: { name: true } } } } } },
         },
       }),

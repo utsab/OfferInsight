@@ -13,10 +13,14 @@ jest.mock('@/app/lib/deep-work/screen-checks', () => ({
   runScreenCheck: jest.fn(),
 }));
 
-jest.mock('@/app/lib/deep-work/notifications', () => ({ onDriftedAtFirstCheck: jest.fn(), onScreenShareStarted: jest.fn() }));
+jest.mock('@/app/lib/deep-work/notifications', () => ({
+  onDriftedAtFirstCheck: jest.fn(),
+  onScreenShareStarted: jest.fn(),
+  onScreenShareStoppedEarly: jest.fn(),
+}));
 
 import { NextRequest } from 'next/server';
-import { onDriftedAtFirstCheck, onScreenShareStarted } from '@/app/lib/deep-work/notifications';
+import { onDriftedAtFirstCheck, onScreenShareStarted, onScreenShareStoppedEarly } from '@/app/lib/deep-work/notifications';
 import { POST as screenCheck } from '@/app/api/deep-work/sessions/[id]/screen-check/route';
 import { POST as screenShare } from '@/app/api/deep-work/sessions/[id]/screen-share/route';
 import { getUserIdForRequest } from '@/app/lib/api-user-helper';
@@ -146,6 +150,43 @@ describe('POST /screen-share', () => {
     expect(data.screenShareStartedAt).toBeInstanceOf(Date);
     expect(data.nextScreenCheckAt.toISOString()).toBe('2026-11-27T04:00:00.000Z');
     expect(onScreenShareStarted).toHaveBeenCalledWith('s1');
+    expect(data.screenShareStoppedAt).toBeNull();
+  });
+
+  describe('stopping during the first 30 minutes', () => {
+    beforeEach(() => {
+      process.env.LIVEKIT_URL = 'wss://x';
+      process.env.LIVEKIT_API_KEY = 'k';
+      process.env.LIVEKIT_API_SECRET = 's';
+    });
+    afterEach(() => {
+      delete process.env.LIVEKIT_URL;
+      delete process.env.LIVEKIT_API_KEY;
+      delete process.env.LIVEKIT_API_SECRET;
+    });
+
+    it('records the early stop and queues the nudge', async () => {
+      db.deepWorkSession.findUnique.mockResolvedValue(row({ screenShareOn: true, firstCheckOnTrack: null }));
+      await screenShare(post('screen-share', { action: 'stopped' }), params);
+      const data = db.deepWorkSession.update.mock.calls[0][0].data;
+      expect(data).toMatchObject({ screenShareOn: false, screenShareStoppedAt: expect.any(Date), stoppedSharingEarlyAt: expect.any(Date) });
+      expect(onScreenShareStoppedEarly).toHaveBeenCalled();
+    });
+
+    it('keeps the first early stop time', async () => {
+      db.deepWorkSession.findUnique.mockResolvedValue(row({ screenShareOn: true, stoppedSharingEarlyAt: new Date('2026-11-27T02:20:00Z') }));
+      await screenShare(post('screen-share', { action: 'stopped' }), params);
+      expect(db.deepWorkSession.update.mock.calls[0][0].data).not.toHaveProperty('stoppedSharingEarlyAt');
+    });
+
+    it('ignores a stop after the 30-minute check, or a repeat stop while not sharing', async () => {
+      db.deepWorkSession.findUnique.mockResolvedValue(row({ screenShareOn: true, firstCheckOnTrack: true }));
+      await screenShare(post('screen-share', { action: 'stopped' }), params);
+      db.deepWorkSession.findUnique.mockResolvedValue(row({ screenShareOn: false }));
+      await screenShare(post('screen-share', { action: 'stopped' }), params);
+      expect(db.deepWorkSession.update.mock.calls.map((c) => c[0].data)).toEqual([{ screenShareOn: false }, { screenShareOn: false }]);
+      expect(onScreenShareStoppedEarly).not.toHaveBeenCalled();
+    });
   });
 
   it('keeps a pending check after a refresh', async () => {
