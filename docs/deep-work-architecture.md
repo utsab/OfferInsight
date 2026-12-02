@@ -181,9 +181,9 @@ All Slack calls are best-effort: errors are logged and never fail the request. W
 
 *Code: `app/api/cron/deep-work-absences/route.ts`, `app/lib/deep-work/absences.ts`, `buildDeepWorkAbsenceEmail` in `app/lib/email.ts`*
 
-Shortly after sessions end, a cron checks each signup's most recent ended occurrence (`lastEndedSlotStart`). If the student never joined, meaning there's no `DeepWorkSession` for that start, it logs a `DeepWorkAbsence` row once and emails the student. The email says an absence was logged and has a **Reschedule Deep Work** button linking to `/account#deep-work`.
+Once a day, at night, a cron checks each signup's most recent ended occurrence (`lastEndedSlotStart`). If the student never joined, meaning there's no `DeepWorkSession` for that start, it logs a `DeepWorkAbsence` row once and emails the student. The email says an absence was logged and has a **Reschedule Deep Work** button linking to `/account#deep-work`.
 
-- **Schedule:** it runs at 22:10, 00:10, 04:10 and 05:10 UTC, which is 10 minutes after each slot ends in standard time (70 minutes in daylight time). Each run checks the last 30 hours, so a late or missed run catches up.
+- **Schedule:** once a day at 05:10 UTC: 9:10 PM Pacific in standard time, 10:10 PM in daylight time (Utsab, December 2026), after the day's last slot ends (Monday 7-9 PM). Each run checks the last 30 hours, so it covers the whole day and catches up after a late run. The absence email for an afternoon session arrives that night.
 - **What doesn't count:** a slot picked after its session already started isn't an absence. Joining late, any time before the end, isn't one either.
 - **Testing:** `GET /api/cron/deep-work-absences?dryRun=true`, sent with the cron secret, lists who would be logged without sending anything.
 
