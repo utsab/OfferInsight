@@ -47,7 +47,7 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
       return NextResponse.json({ error: 'The contact sheet is too large.' }, { status: 413 });
     }
 
-    const timing = screenCheckTiming(session.slotKey);
+    const timing = screenCheckTiming(session);
     // Claim this check (two tabs can't both run it) and schedule the next one.
     const { count } = await prisma.deepWorkSession.updateMany({
       where: { id, nextScreenCheckAt: session.nextScreenCheckAt },

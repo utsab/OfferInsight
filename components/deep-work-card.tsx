@@ -18,7 +18,11 @@ export default function DeepWorkCard({ instructorViewUserId }: { instructorViewU
   const router = useRouter();
   // ?practice_mode=true on the dashboard URL shows "Start practice session" just for this
   // visit, so practice works in production without the button showing for every student.
-  const practiceFromUrl = useSearchParams().get('practice_mode') === 'true';
+  const searchParams = useSearchParams();
+  const practiceFromUrl = searchParams.get('practice_mode') === 'true';
+  // Optional practice timings, e.g. ?practice_mode=true&screen_check_minutes=5&share_reminder_minutes=2
+  const screenCheckMinutes = searchParams.get('screen_check_minutes');
+  const shareReminderMinutes = searchParams.get('share_reminder_minutes');
 
   // Re-check every 30s so "Join session" appears 10 minutes before start without a reload.
   useEffect(() => {
@@ -33,7 +37,9 @@ export default function DeepWorkCard({ instructorViewUserId }: { instructorViewU
       const res = await fetch('/api/deep-work/sessions/join', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(practice ? { practice: true, practiceViaUrl: practiceFromUrl } : {}),
+        body: JSON.stringify(
+          practice ? { practice: true, practiceViaUrl: practiceFromUrl, screenCheckMinutes, shareReminderMinutes } : {}
+        ),
       });
       const data = (await res.json().catch(() => ({}))) as { sessionId?: string; error?: string };
       if (!res.ok || !data.sessionId) throw new Error(data.error || 'Could not join the session.');

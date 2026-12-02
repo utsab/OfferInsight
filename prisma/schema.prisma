@@ -329,6 +329,9 @@ model DeepWorkSession {
   checkInDoneAt  DateTime?
   /// When the host first saved a plan (step 2 done); the share reminder counts from here
   planSavedAt    DateTime?
+  /// Practice sessions only: test timings from ?screen_check_minutes / ?share_reminder_minutes (null = 2 and 1)
+  practiceScreenCheckMinutes   Float?
+  practiceShareReminderMinutes Float?
   /// An instructor removed the student from their pod; they finish the session solo (podId is kept for the record)
   podRemovedAt   DateTime?
   /// Username of the instructor who removed them

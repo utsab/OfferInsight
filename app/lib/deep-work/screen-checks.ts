@@ -6,7 +6,7 @@
  */
 import Anthropic from '@anthropic-ai/sdk';
 import { DEEP_WORK_AI_MODEL, anthropicClient } from '@/app/lib/deep-work/ai-host';
-import { PRACTICE_SLOT_KEY, pacificClockTime } from '@/app/lib/deep-work/sessions';
+import { PRACTICE_SLOT_KEY, pacificClockTime, type TimingSource } from '@/app/lib/deep-work/sessions';
 
 export const SCREEN_CHECK_INTERVAL_MINUTES = 30;
 export const FRAMES_PER_CHECK = 6;
@@ -25,14 +25,14 @@ export const PRACTICE_SCREEN_CHECK_MINUTES = 2;
 
 /**
  * 30-minute checks with a frame every 5 minutes. Practice sessions (slotKey "practice")
- * always use PRACTICE_SCREEN_CHECK_MINUTES. For local testing,
+ * use the minutes saved from the URL, else PRACTICE_SCREEN_CHECK_MINUTES. For local testing,
  * DEEP_WORK_SCREEN_CHECK_MINUTES (ignored in production) shortens real sessions too.
  */
-export function screenCheckTiming(slotKey?: string | null, env: NodeJS.ProcessEnv = process.env): ScreenCheckTiming {
+export function screenCheckTiming(source?: TimingSource | null, env: NodeJS.ProcessEnv = process.env): ScreenCheckTiming {
   const override = Number(env.DEEP_WORK_SCREEN_CHECK_MINUTES);
   const minutes =
-    slotKey === PRACTICE_SLOT_KEY
-      ? PRACTICE_SCREEN_CHECK_MINUTES
+    source?.slotKey === PRACTICE_SLOT_KEY
+      ? (source.practiceScreenCheckMinutes ?? PRACTICE_SCREEN_CHECK_MINUTES)
       : env.NODE_ENV !== 'production' && Number.isFinite(override) && override > 0
         ? override
         : SCREEN_CHECK_INTERVAL_MINUTES;

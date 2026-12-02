@@ -170,8 +170,20 @@ describe('shareReminderMinutes', () => {
 
   it('is 1 minute for practice sessions, in production too', () => {
     const { shareReminderMinutes } = jest.requireActual('../lib/deep-work/sessions');
-    expect(shareReminderMinutes('practice', { NODE_ENV: 'production' })).toBe(1);
-    expect(shareReminderMinutes('thu-18', { NODE_ENV: 'production' })).toBe(5);
+    expect(shareReminderMinutes({ slotKey: 'practice' }, { NODE_ENV: 'production' })).toBe(1);
+    expect(shareReminderMinutes({ slotKey: 'practice', practiceShareReminderMinutes: 3 }, { NODE_ENV: 'production' })).toBe(3);
+    expect(shareReminderMinutes({ slotKey: 'thu-18', practiceShareReminderMinutes: 3 }, { NODE_ENV: 'production' })).toBe(5);
+  });
+
+  it('clamps URL practice timings and ignores junk', () => {
+    const { clampPracticeMinutes } = jest.requireActual('../lib/deep-work/sessions');
+    expect(clampPracticeMinutes('5', 'screenCheck')).toBe(5);
+    expect(clampPracticeMinutes('0', 'screenCheck')).toBe(1);
+    expect(clampPracticeMinutes('999', 'shareReminder')).toBe(30);
+    expect(clampPracticeMinutes('0.25', 'shareReminder')).toBe(0.5);
+    expect(clampPracticeMinutes('abc', 'screenCheck')).toBeNull();
+    expect(clampPracticeMinutes(null, 'screenCheck')).toBeNull();
+    expect(clampPracticeMinutes('', 'screenCheck')).toBeNull();
   });
 });
 

@@ -69,13 +69,34 @@ export function sessionSteps(
 /** Practice sessions remind after 1 minute, in production too, so the flow is quick to test. */
 export const PRACTICE_SHARE_REMINDER_MINUTES = 1;
 
+/** Bounds for the practice timings a URL can set (?screen_check_minutes, ?share_reminder_minutes). */
+export const PRACTICE_TIMING_LIMITS = {
+  screenCheck: { min: 1, max: 60 },
+  shareReminder: { min: 0.5, max: 30 },
+} as const;
+
+/** The session fields the screen check and share reminder timings depend on. */
+export type TimingSource = {
+  slotKey: string;
+  practiceScreenCheckMinutes?: number | null;
+  practiceShareReminderMinutes?: number | null;
+};
+
+/** A URL-supplied practice timing, clamped to its bounds; null when missing or not a number. */
+export function clampPracticeMinutes(value: unknown, kind: keyof typeof PRACTICE_TIMING_LIMITS): number | null {
+  const n = typeof value === 'number' ? value : typeof value === 'string' && value.trim() ? Number(value) : NaN;
+  if (!Number.isFinite(n)) return null;
+  const { min, max } = PRACTICE_TIMING_LIMITS[kind];
+  return Math.min(max, Math.max(min, n));
+}
+
 /**
- * Minutes after the plan before the share reminder. Practice sessions always use
- * PRACTICE_SHARE_REMINDER_MINUTES. DEEP_WORK_SHARE_REMINDER_MINUTES shortens real sessions
- * for local testing (ignored in production).
+ * Minutes after the plan before the share reminder. Practice sessions use the minutes saved
+ * from the URL, else PRACTICE_SHARE_REMINDER_MINUTES. DEEP_WORK_SHARE_REMINDER_MINUTES
+ * shortens real sessions for local testing (ignored in production).
  */
-export function shareReminderMinutes(slotKey?: string | null, env: NodeJS.ProcessEnv = process.env): number {
-  if (slotKey === PRACTICE_SLOT_KEY) return PRACTICE_SHARE_REMINDER_MINUTES;
+export function shareReminderMinutes(source?: TimingSource | null, env: NodeJS.ProcessEnv = process.env): number {
+  if (source?.slotKey === PRACTICE_SLOT_KEY) return source.practiceShareReminderMinutes ?? PRACTICE_SHARE_REMINDER_MINUTES;
   const override = Number(env.DEEP_WORK_SHARE_REMINDER_MINUTES);
   return env.NODE_ENV !== 'production' && Number.isFinite(override) && override > 0 ? override : SHARE_REMINDER_MINUTES;
 }

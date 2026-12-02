@@ -12,7 +12,7 @@ import { onSessionJoined } from '@/app/lib/deep-work/notifications';
 import { ensurePod } from '@/app/lib/deep-work/pods';
 import { loadDeepWorkSchedule } from '@/app/lib/deep-work/schedule-store';
 import { actionItemsForHost, notesSyncDue, syncMentoringNotes } from '@/app/lib/deep-work/action-items';
-import { openingMessage, PRACTICE_SLOT_KEY, roomNameForSession, type OpenerNotes } from '@/app/lib/deep-work/sessions';
+import { clampPracticeMinutes, openingMessage, PRACTICE_SLOT_KEY, roomNameForSession, type OpenerNotes } from '@/app/lib/deep-work/sessions';
 import { prisma } from '@/db';
 
 type Occurrence = { slotKey: string; scheduledStart: Date; scheduledEnd: Date };
@@ -38,7 +38,12 @@ function syncNotesLater(userId: string, user: JoiningUser, now: Date) {
 }
 
 /** Create the session row (with the host's opening message), or return the existing one. */
-async function findOrCreateSession(userId: string, user: JoiningUser, occ: Occurrence) {
+async function findOrCreateSession(
+  userId: string,
+  user: JoiningUser,
+  occ: Occurrence,
+  practiceTimings: { practiceScreenCheckMinutes: number | null; practiceShareReminderMinutes: number | null } | null = null
+) {
   const userName = user?.name ?? null;
   const where = { userId_scheduledStart: { userId, scheduledStart: occ.scheduledStart } };
   const existing = await prisma.deepWorkSession.findUnique({ where });
@@ -54,6 +59,7 @@ async function findOrCreateSession(userId: string, user: JoiningUser, occ: Occur
         scheduledStart: occ.scheduledStart,
         scheduledEnd: occ.scheduledEnd,
         livekitRoom: roomNameForSession(id),
+        ...(practiceTimings ?? {}),
         messages: { create: { role: 'AI', content: openingMessage(userName, occ.scheduledEnd, livekitConfig() !== null, notes) } },
       },
     });
@@ -75,7 +81,8 @@ async function pairNow(sessionId: string) {
  * Join the student's current Deep Work session (from 10 minutes before a slot starts
  * until it ends). Body `{ practice: true }` starts a practice session instead, when
  * DEEP_WORK_PRACTICE_MODE=true or the page was opened with ?practice_mode=true (the card
- * sends `practiceViaUrl: true`). Returns `{ sessionId }`.
+ * sends `practiceViaUrl: true`). Optional `screenCheckMinutes` / `shareReminderMinutes`
+ * (from ?screen_check_minutes / ?share_reminder_minutes) set a new practice session's test timings. Returns `{ sessionId }`.
  */
 export async function POST(request: NextRequest) {
   try {
@@ -104,6 +111,9 @@ export async function POST(request: NextRequest) {
           slotKey: PRACTICE_SLOT_KEY,
           scheduledStart,
           scheduledEnd: new Date(scheduledStart.getTime() + DEEP_WORK_SESSION_MINUTES * 60_000),
+        }, {
+          practiceScreenCheckMinutes: clampPracticeMinutes(body?.screenCheckMinutes, 'screenCheck'),
+          practiceShareReminderMinutes: clampPracticeMinutes(body?.shareReminderMinutes, 'shareReminder'),
         }));
       await onSessionJoined(session);
       await pairNow(session.id);
