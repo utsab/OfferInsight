@@ -40,7 +40,16 @@ type Student = { identity: string; name: string; screen: RemoteVideoTrack | null
  * An instructor dropped in on a pod: every student's screen, live pod chat with remove
  * buttons, and an optional mic. Students see "An instructor dropped in".
  */
-export default function ObserverRoom({ podId, onClose }: { podId: string; onClose: () => void }) {
+export default function ObserverRoom({
+  podId,
+  plans = {},
+  onClose,
+}: {
+  podId: string;
+  /** Each student's session plan by user id (from the Rooms tab, refreshed every 15 seconds) */
+  plans?: Record<string, string | null>;
+  onClose: () => void;
+}) {
   const roomRef = useRef<Room | null>(null);
   const micRef = useRef<LocalAudioTrack | null>(null);
   const audioEls = useRef<Set<HTMLMediaElement>>(new Set());
@@ -305,6 +314,14 @@ export default function ObserverRoom({ podId, onClose }: { podId: string; onClos
                       <MonitorUp className="w-5 h-5" /> Not sharing their screen
                     </div>
                   )}
+                  <p className="mt-2 text-xs whitespace-pre-wrap break-words">
+                    <span className="font-semibold text-gray-700">Plan: </span>
+                    {plans[s.identity] ? (
+                      <span className="text-gray-800">{plans[s.identity]}</span>
+                    ) : (
+                      <span className="text-gray-400">Not written yet</span>
+                    )}
+                  </p>
                 </div>
               ))}
             </div>

@@ -328,8 +328,7 @@ export function PodNotice({ busy, onAccept }: { busy: boolean; onAccept: () => v
             While you share, your partner sees your screen as a small tile and can click to enlarge it. Sharing is
             required for the first 30 minutes.
           </li>
-          <li>Close private tabs and turn on Do Not Disturb before you share.</li>
-          <li>You can chat with your partner in the Pod tab. Instructors can read pod chat.</li>
+          <li>You can chat with your partner in Pod chat, on their card. Instructors can read pod chat.</li>
           <li>Your chat with the AI host stays private. Nothing is recorded.</li>
         </ul>
         <button

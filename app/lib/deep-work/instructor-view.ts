@@ -49,6 +49,8 @@ export type DeepWorkHistoryEntry =
       /** They clicked End session early: when, and how many minutes before the scheduled end; null if not early */
       endedEarlyAt: string | null;
       endedEarlyMinutes: number | null;
+      /** They stopped sharing during the first 30 minutes at least once */
+      stoppedSharingEarly: boolean;
     }
   | {
       kind: 'absence';
@@ -120,6 +122,7 @@ export function buildInstructorDeepWorkView(input: {
     checkInDoneAt?: Date | null;
     /** When the session moved to wrap-up: automatic at end minus 5 minutes, or End session */
     wrapUpAt?: Date | null;
+    stoppedSharingEarlyAt?: Date | null;
   }[];
   absences: { id: string; slotKey: string; occurrenceStart: Date; emailedAt: Date | null }[];
   overrides?: {
@@ -170,6 +173,7 @@ export function buildInstructorDeepWorkView(input: {
     checkedIn: Boolean(s.checkInDoneAt),
     endedEarlyAt: earlyMinutes(s) !== null ? s.wrapUpAt!.toISOString() : null,
     endedEarlyMinutes: earlyMinutes(s),
+    stoppedSharingEarly: Boolean(s.stoppedSharingEarlyAt),
   }));
   const absences: DeepWorkHistoryEntry[] = input.absences.map((a) => ({
     kind: 'absence',

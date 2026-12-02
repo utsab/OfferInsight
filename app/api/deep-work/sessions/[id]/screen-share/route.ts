@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { findOwnSession, sessionPayload, studentIdForRequest } from '@/app/lib/deep-work/session-store';
-import { onScreenShareStarted } from '@/app/lib/deep-work/notifications';
+import { findOwnSession, isShareRequired, sessionPayload, studentIdForRequest } from '@/app/lib/deep-work/session-store';
+import { onScreenShareStarted, onScreenShareStoppedEarly } from '@/app/lib/deep-work/notifications';
 import { screenCheckTiming } from '@/app/lib/deep-work/screen-checks';
 import { prisma } from '@/db';
 
@@ -44,11 +44,26 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
             : next;
       await prisma.deepWorkSession.update({
         where: { id },
-        data: { screenShareOn: true, nextScreenCheckAt, ...(session.screenShareStartedAt ? {} : { screenShareStartedAt: now }) },
+        data: {
+          screenShareOn: true,
+          nextScreenCheckAt,
+          screenShareStoppedAt: null,
+          ...(session.screenShareStartedAt ? {} : { screenShareStartedAt: now }),
+        },
       });
       await onScreenShareStarted(id);
     } else if (action === 'stopped') {
-      await prisma.deepWorkSession.update({ where: { id }, data: { screenShareOn: false } });
+      // Stopping during the first 30 minutes counts like not sharing: beeps and a Slack nudge
+      // in 2 minutes, and a "Stopped sharing early" badge for instructors.
+      const early = session.screenShareOn && (await isShareRequired(session));
+      await prisma.deepWorkSession.update({
+        where: { id },
+        data: {
+          screenShareOn: false,
+          ...(early ? { screenShareStoppedAt: now, ...(session.stoppedSharingEarlyAt ? {} : { stoppedSharingEarlyAt: now }) } : {}),
+        },
+      });
+      if (early) await onScreenShareStoppedEarly(session, now);
     } else if (session.pendingShareChoice) {
       const minutes = Math.round(timing.checkIntervalMs / 60_000);
       const keep = action === 'keep';

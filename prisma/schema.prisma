@@ -329,6 +329,10 @@ model DeepWorkSession {
   checkInDoneAt  DateTime?
   /// When the host first saved a plan (step 2 done); the share reminder counts from here
   planSavedAt    DateTime?
+  /// They stopped sharing during the first 30 minutes and haven't shared again; cleared when they reshare
+  screenShareStoppedAt DateTime?
+  /// The first time they stopped sharing during the first 30 minutes (kept for the instructor panel)
+  stoppedSharingEarlyAt DateTime?
   /// Practice sessions only: test timings from ?screen_check_minutes / ?share_reminder_minutes (null = 2 and 1)
   practiceScreenCheckMinutes   Float?
   practiceShareReminderMinutes Float?
@@ -446,7 +450,7 @@ model DeepWorkSlackMessage {
   /// The slot occurrence (PRE_SESSION) or session start this message belongs to
   occurrenceStart DateTime
   slotKey        String
-  /// Set for messages tied to a joined session (SHARE_REMINDER, SUMMARY_NUDGE)
+  /// Set for messages tied to a joined session (SHARE_REMINDER, SHARE_STOPPED, SUMMARY_NUDGE)
   sessionId      String?
   slackChannel   String
   /// scheduled_message_id from Slack; needed to delete it
@@ -522,6 +526,7 @@ enum DeepWorkSlackMessageKind {
   NO_SHOW
   SHARE_REMINDER
   SUMMARY_NUDGE
+  SHARE_STOPPED
 }
 
 enum DeepWorkSessionStatus {

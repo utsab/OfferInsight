@@ -171,7 +171,20 @@ describe('POST /api/deep-work/sessions/join', () => {
     db.deepWorkSession.findUnique.mockResolvedValue(null);
     db.deepWorkSession.create.mockImplementation(({ data }) => Promise.resolve({ id: data.id }));
     await join(req(`${BASE}/join`, { practice: true, practiceViaUrl: true, screenCheckMinutes: '5', shareReminderMinutes: '100' }));
-    expect(db.deepWorkSession.create.mock.calls[0][0].data).toMatchObject({ practiceScreenCheckMinutes: 5, practiceShareReminderMinutes: 30 });
+    const data = db.deepWorkSession.create.mock.calls[0][0].data;
+    expect(data).toMatchObject({ practiceScreenCheckMinutes: 5, practiceShareReminderMinutes: 30 });
+    // No duration given: the usual 2 hours
+    expect(data.scheduledEnd.getTime() - data.scheduledStart.getTime()).toBe(120 * 60_000);
+  });
+
+  it('sets the practice session length from ?duration_minutes, at least 6 minutes', async () => {
+    db.deepWorkSession.findFirst.mockResolvedValue(null);
+    db.deepWorkSession.findUnique.mockResolvedValue(null);
+    db.deepWorkSession.create.mockImplementation(({ data }) => Promise.resolve({ id: data.id }));
+    await join(req(`${BASE}/join`, { practice: true, practiceViaUrl: true, durationMinutes: '20' }));
+    await join(req(`${BASE}/join`, { practice: true, practiceViaUrl: true, durationMinutes: '2' }));
+    const lengths = db.deepWorkSession.create.mock.calls.map(([{ data }]) => (data.scheduledEnd - data.scheduledStart) / 60_000);
+    expect(lengths).toEqual([20, 6]);
   });
 
   it('starts a new practice session once the last one was ended', async () => {

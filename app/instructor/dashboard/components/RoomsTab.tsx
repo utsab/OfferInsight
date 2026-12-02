@@ -154,6 +154,10 @@ export default function RoomsTab() {
                           <span className="font-medium text-gray-900 mr-1">{m.name}</span>
                           <MemberBadges member={m} />
                         </div>
+                        <p className="mt-1 text-sm whitespace-pre-wrap break-words">
+                          <span className="text-gray-500">Plan: </span>
+                          {m.plan ? <span className="text-gray-800">{m.plan}</span> : <span className="text-gray-400">Not written yet</span>}
+                        </p>
                         {data.canModerate && m.active && (
                           <div className="mt-1.5 flex flex-wrap gap-2">
                             {m.micOn && (
@@ -244,6 +248,7 @@ export default function RoomsTab() {
       {watching && (
         <ObserverRoom
           podId={watching}
+          plans={Object.fromEntries((data?.pods.find((p) => p.id === watching)?.members ?? []).map((m) => [m.userId, m.plan]))}
           onClose={() => {
             setWatching(null);
             void load();

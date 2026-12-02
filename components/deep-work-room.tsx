@@ -763,24 +763,26 @@ export default function DeepWorkRoom({ sessionId }: { sessionId: string }) {
     return () => document.removeEventListener('pointerdown', unlock);
   }, []);
 
-  // Chime once if they still haven't shared 5 minutes after joining. The Join click on the
-  // Overview tab usually lets sound play here; after a page reload, a click on the page does.
-  const shareReminderPlayed = useRef(false);
+  // Chime once if they still haven't shared 5 minutes after saving their plan, and once more
+  // each time they stop sharing during the first 30 minutes. The Join click on the Overview
+  // tab usually lets sound play here; after a page reload, a click on the page does.
+  const shareReminderPlayed = useRef<string | null>(null);
+  const shareReminderKey = data?.session.screenShareStoppedAt ?? 'plan';
   const reminderDelay = data ? shareReminderDelayMs(data.session, sharing, Date.now(), data.shareReminderMs) : null;
   useEffect(() => {
     unlockAlertSound();
   }, []);
   useEffect(() => {
-    if (reminderDelay === null || shareReminderPlayed.current) return;
+    if (reminderDelay === null || shareReminderPlayed.current === shareReminderKey) return;
     const timer = setTimeout(() => {
       const current = dataRef.current;
       if (current && shareReminderDelayMs(current.session, sharingRef.current, Date.now(), current.shareReminderMs) !== null) {
-        shareReminderPlayed.current = true;
+        shareReminderPlayed.current = shareReminderKey;
         playDriftAlarm();
       }
     }, reminderDelay);
     return () => clearTimeout(timer);
-  }, [reminderDelay === null, sharing]); // reschedule only when it starts/stops applying
+  }, [reminderDelay === null, sharing, shareReminderKey]); // reschedule only when it starts/stops applying or they stop again
 
   // Chime when the host asks for the summary (End clicked, or time ran out).
   const lastStatusRef = useRef<string | null>(null);

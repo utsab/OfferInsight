@@ -47,7 +47,7 @@ beforeEach(() => {
   db.user.findUnique.mockResolvedValue({ id: 'user-1' });
   db.deepWorkSlotSignup.findMany.mockResolvedValue([{ slotKey: 'sat-12' }, { slotKey: 'mon-19' }]);
   db.deepWorkSession.findMany.mockResolvedValue([
-    session({ id: 's2', slotKey: 'sat-12', scheduledStart: new Date('2026-11-28T20:00:00Z'), scheduledEnd: new Date('2026-11-28T22:00:00Z'), firstCheckOnTrack: false, screenShareStartedAt: null, nextScreenCheckAt: null, startedAt: new Date('2026-11-28T20:25:00Z'), wrapUpAt: new Date('2026-11-28T21:12:00Z') }),
+    session({ id: 's2', slotKey: 'sat-12', scheduledStart: new Date('2026-11-28T20:00:00Z'), scheduledEnd: new Date('2026-11-28T22:00:00Z'), firstCheckOnTrack: false, screenShareStartedAt: null, nextScreenCheckAt: null, startedAt: new Date('2026-11-28T20:25:00Z'), wrapUpAt: new Date('2026-11-28T21:12:00Z'), stoppedSharingEarlyAt: new Date('2026-11-28T20:40:00Z') }),
     session({ id: 's1', wrapUpAt: new Date('2026-11-24T04:55:30Z') }),
     session({ id: 'p1', slotKey: 'practice', scheduledStart: new Date('2026-11-20T20:00:00Z'), firstCheckOnTrack: null, screenShareStartedAt: null }),
   ]);
@@ -72,7 +72,8 @@ describe('GET /api/instructor/students/[userId]/deep-work', () => {
     expect(body.history[2]).toMatchObject({ plan: 'Fix the flaky test', summary: 'Fixed it', firstCheckOnTrack: true });
     expect(body.history[1]).toMatchObject({ sharedScreen: false, shareDelayMinutes: null, lateMinutes: 25 });
     // Clicked End session at 1:12 PM in a 12-2 PM session: 48 minutes early
-    expect(body.history[1]).toMatchObject({ endedEarlyAt: '2026-11-28T21:12:00.000Z', endedEarlyMinutes: 48 });
+    expect(body.history[1]).toMatchObject({ endedEarlyAt: '2026-11-28T21:12:00.000Z', endedEarlyMinutes: 48, stoppedSharingEarly: true });
+    expect(body.history[2].stoppedSharingEarly).toBe(false);
     // The automatic wrap-up at end minus 5 minutes is not early
     expect(body.history[2]).toMatchObject({ endedEarlyAt: null, endedEarlyMinutes: null });
     // Joined 2 minutes in: within the 10-minute grace period

@@ -69,10 +69,12 @@ export function sessionSteps(
 /** Practice sessions remind after 1 minute, in production too, so the flow is quick to test. */
 export const PRACTICE_SHARE_REMINDER_MINUTES = 1;
 
-/** Bounds for the practice timings a URL can set (?screen_check_minutes, ?share_reminder_minutes). */
+/** Bounds for the practice timings a URL can set (?screen_check_minutes, ?share_reminder_minutes, ?duration_minutes). */
 export const PRACTICE_TIMING_LIMITS = {
   screenCheck: { min: 1, max: 60 },
   shareReminder: { min: 0.5, max: 30 },
+  /** ?duration_minutes: the practice session's total length; wrap-up (step 4) is 5 minutes before its end */
+  duration: { min: 6, max: 120 },
 } as const;
 
 /** The session fields the screen check and share reminder timings depend on. */
@@ -101,18 +103,28 @@ export function shareReminderMinutes(source?: TimingSource | null, env: NodeJS.P
   return env.NODE_ENV !== 'production' && Number.isFinite(override) && override > 0 ? override : SHARE_REMINDER_MINUTES;
 }
 
+/** Minutes after they stop sharing during the first 30 minutes before the beeps and Slack nudge. */
+export const SHARE_STOPPED_REMINDER_MINUTES = 2;
+
 /**
- * Milliseconds until the "you haven't shared yet" chime, counted from when the plan was
- * saved (step 3 opened), or null when it doesn't apply: no plan yet, sharing isn't
- * required, they're sharing now, or they already shared once this session.
+ * Milliseconds until the "share your screen" chime, or null when it doesn't apply.
+ * - Stopped sharing during the first 30 minutes: 2 minutes after they stopped.
+ * - Never shared: counted from when the plan was saved (step 3 opened).
+ * Null when sharing isn't required, they're sharing now, or there's no plan yet.
  */
 export function shareReminderDelayMs(
-  session: Pick<DeepWorkSessionView, 'status' | 'shareRequired' | 'nextScreenCheckAt' | 'screenShareStartedAt' | 'planSavedAt'>,
+  session: Pick<
+    DeepWorkSessionView,
+    'status' | 'shareRequired' | 'nextScreenCheckAt' | 'screenShareStartedAt' | 'planSavedAt' | 'screenShareStoppedAt'
+  >,
   sharingNow: boolean,
   now = Date.now(),
   reminderMs = SHARE_REMINDER_MINUTES * 60_000
 ): number | null {
   if (session.status !== 'ACTIVE' || !session.shareRequired || sharingNow) return null;
+  if (session.screenShareStoppedAt) {
+    return Math.max(0, Date.parse(session.screenShareStoppedAt) + SHARE_STOPPED_REMINDER_MINUTES * 60_000 - now);
+  }
   if (session.nextScreenCheckAt || session.screenShareStartedAt || !session.planSavedAt) return null;
   return Math.max(0, Date.parse(session.planSavedAt) + reminderMs - now);
 }
@@ -245,6 +257,8 @@ export type DeepWorkSessionView = {
   checkInSkipped: boolean;
   /** When the plan was first saved (step 2 done) */
   planSavedAt: string | null;
+  /** They stopped sharing during the first 30 minutes and haven't reshared */
+  screenShareStoppedAt: string | null;
 };
 
 /** What GET /api/deep-work/sessions/[id] and the session actions return. */
@@ -277,6 +291,7 @@ type SessionRow = {
   screenShareStartedAt?: Date | null;
   checkInDoneAt?: Date | null;
   planSavedAt?: Date | null;
+  screenShareStoppedAt?: Date | null;
 };
 
 type ViewExtras = { shareRequired?: boolean; checkInSkipped?: boolean };
@@ -306,6 +321,7 @@ export function toSessionView(row: SessionRow, extras: ViewExtras = {}): DeepWor
     checkInDoneAt: row.checkInDoneAt?.toISOString() ?? null,
     checkInSkipped: extras.checkInSkipped ?? false,
     planSavedAt: row.planSavedAt?.toISOString() ?? null,
+    screenShareStoppedAt: row.screenShareStoppedAt?.toISOString() ?? null,
   };
 }
 

@@ -94,7 +94,7 @@ describe('listLivePods', () => {
         livekitRoom: 'dwp-p1',
         _count: { messages: 3 },
         sessions: [
-          memberRow('u1'),
+          memberRow('u1', { plan: 'Send 5 applications' }),
           memberRow('u2', { startedAt: new Date(START.getTime() + 14 * 60_000) }),
           memberRow('u3', { podRemovedAt: NOW }),
         ],
@@ -112,6 +112,7 @@ describe('listLivePods', () => {
       ['u2', true, false, false, false, false, 14],
       ['u3', false, true, false, false, false, null],
     ]);
+    expect(pod.members.map((m) => m.plan)).toEqual(['Send 5 applications', null, null]);
   });
 
   it("shows unknown live state when LiveKit can't be reached", async () => {

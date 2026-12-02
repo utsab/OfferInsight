@@ -7,13 +7,14 @@
  * - PRE_SESSION: 30 minutes before each slot (queued by the daily cron and on slot changes)
  * - NO_SHOW: 5 minutes after a slot starts, queued with PRE_SESSION, cancelled when they join
  * - SHARE_REMINDER: 5 minutes after the plan is saved (step 3 opens), cancelled as soon as screen sharing starts
+ * - SHARE_STOPPED: 2 minutes after they stop sharing during the first 30 minutes, cancelled when they reshare
  * - drift nudge: sent right away when the 30-minute check finds them off their plan
  * - SUMMARY_NUDGE: 5 minutes after the session ends, cancelled when the summary is saved
  * - summary DM: their summary, sent when they save it
  */
 import { Prisma } from '@prisma/client';
 import { livekitConfig } from '@/app/lib/deep-work/livekit';
-import { sessionSlotLabel, shareReminderMinutes } from '@/app/lib/deep-work/sessions';
+import { SHARE_STOPPED_REMINDER_MINUTES, sessionSlotLabel, shareReminderMinutes } from '@/app/lib/deep-work/sessions';
 import { overrideWhere } from '@/app/lib/deep-work/overrides';
 import { DEEP_WORK_SESSION_MINUTES, effectiveOccurrences, type DeepWorkOverrideRow } from '@/app/lib/deep-work/slots';
 import { SlackClient, slackClient } from '@/app/lib/deep-work/slack';
@@ -25,7 +26,7 @@ export const NO_SHOW_NUDGE_MINUTES = 5;
 /** The daily cron queues reminders this far ahead (a day plus slack for a late run). */
 export const REMINDER_HORIZON_HOURS = 36;
 
-type Kind = 'PRE_SESSION' | 'NO_SHOW' | 'SHARE_REMINDER' | 'SUMMARY_NUDGE';
+type Kind = 'PRE_SESSION' | 'NO_SHOW' | 'SHARE_REMINDER' | 'SUMMARY_NUDGE' | 'SHARE_STOPPED';
 
 export function appUrl(env: NodeJS.ProcessEnv = process.env): string {
   return (env.AUTH_URL || env.NEXTAUTH_URL || 'http://localhost:3000').replace(/\/+$/, '');
@@ -65,6 +66,13 @@ export function shareReminderText(sessionId: string, url = appUrl()): string {
 
 export function driftText(hostMessage: string, sessionId: string, url = appUrl()): string {
   return `Your 30-minute Deep Work check-in: ${hostMessage} You've got this, so jump back in: ${url}/deep-work/${sessionId}`;
+}
+
+export function shareStoppedText(sessionId: string, url = appUrl()): string {
+  return (
+    'You stopped sharing your screen in Deep Work. The app requires screen sharing for your first 30 minutes ' +
+    `of work. Share again here: ${url}/deep-work/${sessionId}`
+  );
 }
 
 export function summaryNudgeText(slotKey: string, sessionId: string, url = appUrl()): string {
@@ -160,7 +168,10 @@ async function queue(
   if (exists) {
     // A reminder cancelled by a schedule change (skip, then undo) can be queued again. Others
     // stay cancelled: those were cancelled because the student joined, shared or summarized.
-    const requeue = Boolean(exists.cancelledAt) && (params.kind === 'PRE_SESSION' || params.kind === 'NO_SHOW');
+    // SHARE_STOPPED is cancelled by resharing, so stopping again queues it again.
+    const requeue =
+      Boolean(exists.cancelledAt) &&
+      (params.kind === 'PRE_SESSION' || params.kind === 'NO_SHOW' || params.kind === 'SHARE_STOPPED');
     if (!requeue) return;
     await prisma.deepWorkSlackMessage.delete({ where: key });
   }
@@ -320,7 +331,29 @@ export async function onPlanSaved(
 }
 
 export async function onScreenShareStarted(sessionId: string, client = slackClient()) {
-  await safely('share reminder cancel', (c) => cancel(c, { sessionId, kind: 'SHARE_REMINDER' }), client);
+  await safely('share reminder cancel', (c) => cancel(c, { sessionId, kind: { in: ['SHARE_REMINDER', 'SHARE_STOPPED'] } }), client);
+}
+
+/** They stopped sharing during the first 30 minutes: nudge them in 2 minutes unless they reshare. */
+export async function onScreenShareStoppedEarly(
+  session: { id: string; userId: string; slotKey: string; scheduledStart: Date },
+  stoppedAt: Date,
+  client = slackClient()
+) {
+  await safely(
+    'share stopped nudge',
+    (c) =>
+      queue(c, {
+        userId: session.userId,
+        kind: 'SHARE_STOPPED',
+        slotKey: session.slotKey,
+        occurrenceStart: session.scheduledStart,
+        sessionId: session.id,
+        text: shareStoppedText(session.id),
+        postAt: new Date(stoppedAt.getTime() + SHARE_STOPPED_REMINDER_MINUTES * 60_000),
+      }),
+    client
+  );
 }
 
 /** The 30-minute check found them off their plan. */
