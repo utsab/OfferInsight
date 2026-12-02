@@ -172,7 +172,7 @@ export function SummaryStep({
         <p className="text-gray-700">Five minutes left. Tell your AI host below what you got done.</p>
       )}
       {withPartner && !done && (
-        <p className="text-gray-600">Before you go, ask your partner how their session went (optional).</p>
+        <p className="text-gray-600">Before you go, consider asking your partner how their session went.</p>
       )}
     </div>
   );
