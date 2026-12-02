@@ -268,18 +268,19 @@ export type DeepWorkSchedule = {
   slotKeys: string[];
   timezone: string;
   nextSession: NextDeepWorkSession | null;
-  /** Dev-only: a "Start practice session" button is offered (see practiceModeEnabled) */
+  /** A "Start practice session" button is offered (see practiceModeEnabled) */
   practiceMode: boolean;
   /** This week's and next week's sessions with their skip/move state (see overrides.ts) */
   weekChanges: WeekChange[];
 };
 
 /**
- * Local testing aid: with DEEP_WORK_PRACTICE_MODE=true outside production, students can
- * start a session at any time instead of waiting for one of their slots.
+ * Testing aid: with DEEP_WORK_PRACTICE_MODE=true, students can start a session at any time
+ * instead of waiting for one of their slots. Works in production too (Utsab, December 2026),
+ * so every student sees the button while it is on.
  */
 export function practiceModeEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  return env.NODE_ENV !== 'production' && env.DEEP_WORK_PRACTICE_MODE === 'true';
+  return env.DEEP_WORK_PRACTICE_MODE === 'true';
 }
 
 export function deepWorkSchedulePayload(
