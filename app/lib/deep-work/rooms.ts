@@ -20,6 +20,8 @@ export type InstructorPodMember = {
   removed: boolean;
   /** Minutes late, past the grace period; null if on time */
   lateMinutes: number | null;
+  /** The plan they wrote with the AI host this session; null until saved */
+  plan: string | null;
   /** Live from LiveKit; null when LiveKit couldn't be reached */
   connected: boolean | null;
   sharing: boolean | null;
@@ -134,6 +136,7 @@ export async function listLivePods(now = new Date()): Promise<InstructorPodView[
           scheduledStart: true,
           scheduledEnd: true,
           podRemovedAt: true,
+          plan: true,
           user: { select: { name: true } },
         },
       },
@@ -162,6 +165,7 @@ export async function listLivePods(now = new Date()): Promise<InstructorPodView[
           active: s.status === 'ACTIVE' && s.scheduledEnd.getTime() > now.getTime() && !removed,
           removed,
           lateMinutes: lateMinutes(s.startedAt, s.scheduledStart, practice),
+          plan: s.plan ?? null,
           connected: state ? Boolean(person) : null,
           sharing: state ? (person?.sharing ?? false) : null,
           micOn: state ? (person?.micOn ?? false) : null,
