@@ -24,6 +24,7 @@ import {
   shareReminderDelayMs,
   wrapUpStartsAt,
 } from '@/app/lib/deep-work/sessions';
+import { isVideoSourceStartError, screenCaptureResolution, shareErrorMessage } from '@/app/lib/deep-work/screen-capture';
 import {
   buildContactSheet,
   captureFrame,
@@ -144,6 +145,9 @@ export default function DeepWorkRoom({ sessionId }: { sessionId: string }) {
   const syncChainRef = useRef<Promise<void>>(Promise.resolve());
   const [roomVersion, setRoomVersion] = useState(0);
   const screenTrackRef = useRef<LocalVideoTrack | null>(null);
+  // The browser failed to start the last capture (e.g. "Timeout starting video source" on an
+  // entire screen): the next try asks for no size or frame rate.
+  const shareStartFailedRef = useRef(false);
   const sharingRef = useRef(false);
 
   // Pods: the partner and their live screen.
@@ -654,10 +658,14 @@ export default function DeepWorkRoom({ sessionId }: { sessionId: string }) {
     setShareError(null);
     let track: LocalVideoTrack | undefined;
     try {
-      const tracks = await createLocalScreenTracks({ audio: false });
+      const tracks = await createLocalScreenTracks({
+        audio: false,
+        resolution: screenCaptureResolution(shareStartFailedRef.current),
+      });
       track = tracks.find((t): t is LocalVideoTrack => t.kind === Track.Kind.Video);
       tracks.filter((t) => t !== track).forEach((t) => t.stop());
       if (!track) throw new Error('Screen sharing was cancelled.');
+      shareStartFailedRef.current = false;
       const screen = track;
       // The browser's own "Stop sharing" bar ends the track.
       screen.on(TrackEvent.Ended, () => {
@@ -676,14 +684,11 @@ export default function DeepWorkRoom({ sessionId }: { sessionId: string }) {
       await postShareAction('started');
     } catch (err) {
       if (track && screenTrackRef.current !== track) track.stop();
-      const blocked = err instanceof Error && (err.name === 'NotAllowedError' || /permission/i.test(err.message));
-      setShareError(
-        blocked
-          ? 'Screen sharing was cancelled or blocked by the browser. Click Share screen to try again.'
-          : err instanceof Error
-            ? err.message
-            : 'Could not start screen sharing.'
-      );
+      if (isVideoSourceStartError(err)) {
+        shareStartFailedRef.current = true;
+        console.error('Screen capture failed to start', err);
+      }
+      setShareError(shareErrorMessage(err));
     } finally {
       setShareBusy(false);
     }
