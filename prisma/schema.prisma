@@ -294,7 +294,7 @@ model DeepWorkSession {
   id             String                @id @default(cuid())
   userId         String
   user           User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
-  /// Slot key from app/lib/deep-work/slots.ts, or "practice" for a dev-only session
+  /// Slot key from app/lib/deep-work/slots.ts, or "practice" for a practice session
   slotKey        String
   scheduledStart DateTime
   scheduledEnd   DateTime

@@ -1,6 +1,6 @@
 /**
  * Absences: a student signed up for a slot, the occurrence ended, and they never joined.
- * The cron runs a few times a day, shortly after sessions end, and logs each absence once.
+ * The cron runs once a night (see vercel.json) and logs each absence once.
  */
 import {
   DEEP_WORK_SESSION_MINUTES,

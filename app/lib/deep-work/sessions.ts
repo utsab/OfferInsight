@@ -133,7 +133,7 @@ export function roomNameForSession(sessionId: string): string {
   return `dw-${sessionId}`;
 }
 
-/** "Monday 7-9 PM", or "Practice session" for a dev-only session. */
+/** "Monday 7-9 PM", or "Practice session" for a practice session. */
 export function sessionSlotLabel(slotKey: string): string {
   if (slotKey === PRACTICE_SLOT_KEY) return 'Practice session';
   const slot = getDeepWorkSlot(slotKey);

@@ -80,7 +80,7 @@ The route returns { sessionId }, and the browser navigates to the Session room a
 
 21
 00:03:52,013 --> 00:04:05,825
-With DEEP_WORK_PRACTICE_MODE=true (outside production only), the card also offers "Start practice session". It sends { practice: true }, which creates a 2-hour session starting now.
+With DEEP_WORK_PRACTICE_MODE=true (production included), the card also offers "Start practice session". It sends { practice: true }, which creates a 2-hour session starting now.
 
 22
 00:04:05,825 --> 00:04:17,925
