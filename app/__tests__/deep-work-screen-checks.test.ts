@@ -1,7 +1,6 @@
 import {
   buildScreenCheckRequest,
   isScreenCheckDue,
-  nextCheckOnShareStart,
   parseFrameTimes,
   parseImageDataUrl,
   parseScreenCheckResponse,
@@ -36,17 +35,7 @@ describe('screenCheckTiming', () => {
 });
 
 describe('scheduling', () => {
-  const timing = { checkIntervalMs: 1_800_000, frameIntervalMs: 300_000 };
   const now = new Date('2026-11-27T03:00:00Z');
-
-  it('schedules the first check 30 minutes after sharing starts', () => {
-    expect(nextCheckOnShareStart(null, timing, now).toISOString()).toBe('2026-11-27T03:30:00.000Z');
-  });
-
-  it('keeps an existing check so a refresh cannot skip it', () => {
-    const existing = new Date('2026-11-27T03:10:00Z');
-    expect(nextCheckOnShareStart(existing, timing, now)).toBe(existing);
-  });
 
   it('counts a check as due up to 2 minutes early', () => {
     const next = new Date('2026-11-27T03:30:00Z');

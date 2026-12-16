@@ -67,16 +67,25 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
     }
 
     const now = new Date();
+    // On action-item pushback, still persist their proposed plan (host restatement, or their message).
+    const planToSave =
+      phase === 'summary'
+        ? null
+        : turn.plan ?? (turn.suggestedItems && !session.plan ? content : null);
     const updates = {
       ...(phase === 'summary'
         ? turn.summary
           ? { summary: turn.summary, status: 'COMPLETED' as const, endedAt: now }
           : {}
-        : turn.plan
-          ? { plan: turn.plan, planActionItemIds: turn.actionItemIds, ...(session.planSavedAt ? {} : { planSavedAt: now }) }
+        : planToSave
+          ? {
+              plan: planToSave,
+              planActionItemIds: turn.plan ? turn.actionItemIds : [],
+              ...(session.planSavedAt ? {} : { planSavedAt: now }),
+            }
           : {}),
-      // The host suggests notes action items at most once per session.
-      ...(turn.suggestedItems && !turn.plan && !session.planNudgedAt ? { planNudgedAt: now } : {}),
+      // The host suggests notes action items at most once per session (even when the plan is saved).
+      ...(turn.suggestedItems && !session.planNudgedAt ? { planNudgedAt: now } : {}),
     };
 
     await prisma.$transaction([
@@ -85,7 +94,7 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
     ]);
 
     // A plan or summary that works on a notes action item marks it attempted.
-    const savedText = phase === 'summary' ? turn.summary : turn.plan;
+    const savedText = phase === 'summary' ? turn.summary : planToSave;
     if (savedText && turn.actionItemIds.length) {
       await markItemsAttempted({
         userId,
@@ -100,7 +109,7 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
       await onSummarySaved(session, turn.summary);
     }
     // First plan saved: step 3 (share your screen) opens, and the share reminder counts from now.
-    if (phase !== 'summary' && turn.plan && !session.planSavedAt) {
+    if (phase !== 'summary' && planToSave && !session.planSavedAt) {
       await onPlanSaved({ ...session, planSavedAt: now });
     }
 

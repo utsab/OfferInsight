@@ -14,7 +14,6 @@ import { NextRequest } from 'next/server';
 import { GET } from '@/app/api/cron/deep-work-absences/route';
 import { absenceLabel, recentlyEndedOccurrences } from '@/app/lib/deep-work/absences';
 import { buildDeepWorkAbsenceEmail, sendEmail } from '@/app/lib/email';
-import { lastEndedSlotStart, getDeepWorkSlot } from '@/app/lib/deep-work/slots';
 import { prisma } from '@/db';
 
 const db = prisma as unknown as {
@@ -33,18 +32,6 @@ const signup = (overrides: Record<string, unknown> = {}) => ({
   slotKey: 'mon-19',
   createdAt: new Date('2026-11-20T00:00:00Z'),
   ...overrides,
-});
-
-describe('lastEndedSlotStart', () => {
-  it('finds the occurrence that just ended', () => {
-    expect(lastEndedSlotStart(getDeepWorkSlot('mon-19')!, NOW).toISOString()).toBe(MON_START.toISOString());
-  });
-
-  it("returns last week's while this week's is still running", () => {
-    expect(lastEndedSlotStart(getDeepWorkSlot('mon-19')!, new Date('2026-12-01T04:00:00Z')).toISOString()).toBe(
-      '2026-11-24T03:00:00.000Z'
-    );
-  });
 });
 
 describe('recentlyEndedOccurrences', () => {

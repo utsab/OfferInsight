@@ -34,7 +34,7 @@ export type DeepWorkHistoryEntry =
       shareDelayMinutes: number | null;
       /** true on track, false drifted, null no 30-minute check happened */
       firstCheckOnTrack: boolean | null;
-      /** A dev-only practice session; left out of the stats */
+      /** A practice session; left out of the stats */
       practice: boolean;
       /** Start of the standing session this week's was moved from; null if not moved */
       movedFromStart: string | null;

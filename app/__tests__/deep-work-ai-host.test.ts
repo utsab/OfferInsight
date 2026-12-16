@@ -70,6 +70,7 @@ describe('action items', () => {
   it('lists open and already-attempted items and asks for the plan check while planning', () => {
     const note = phaseNote({ ...ctx, actionItems: items });
     expect(note).toContain('compare it with the open action items');
+    expect(note).toContain('still save a one or two sentence restatement');
     expect(note).toContain('"• "');
     expect(note).toMatch(/Open:\n- \[i1\] Watch the video/);
     expect(note).toMatch(/Already worked on in earlier sessions:\n- \[i2\] Explore/);
@@ -78,6 +79,7 @@ describe('action items', () => {
   it('does not suggest twice', () => {
     const note = phaseNote({ ...ctx, actionItems: items, itemsSuggested: true });
     expect(note).toContain('already suggested');
+    expect(note).toContain('already saved');
     expect(note).not.toContain('compare it with the open action items');
   });
 

@@ -7,9 +7,9 @@ import { buildDeepWorkAbsenceEmail, sendEmail } from '@/app/lib/email';
 import { prisma } from '@/db';
 
 /**
- * Shortly after Deep Work sessions end: log an absence for each signed-up student who never
- * joined, and email them once with a link to reschedule. Runs a few times a day (see
- * vercel.json), and is safe to re-run. `?dryRun=true` only lists who would be logged.
+ * After the day's Deep Work sessions end: log an absence for each signed-up student who never
+ * joined, and email them once with a link to reschedule. Runs once a night (see vercel.json),
+ * and is safe to re-run. `?dryRun=true` only lists who would be logged.
  */
 export async function GET(request: NextRequest) {
   try {

@@ -21,7 +21,7 @@ Every request ends with a system note telling you the session's phase. Follow it
 
 Some students have action items from their monthly mentoring meeting; the phase note lists them by id when they do. Their mentor set these as the student's priorities.
 
-You always answer with JSON: "reply" is the message the student sees. "plan" and "summary" are how you save things to the session record; use an empty string when you are not saving anything this turn. "action_item_ids" lists the ids of action items that the plan you are saving, or the summary you are saving, works on; use [] otherwise. "suggested_items" is true only on the turn where you suggest action items instead of saving the plan.`;
+You always answer with JSON: "reply" is the message the student sees. "plan" and "summary" are how you save things to the session record; use an empty string when you are not saving anything this turn. "action_item_ids" lists the ids of action items that the plan you are saving, or the summary you are saving, works on; use [] otherwise. "suggested_items" is true only on the turn where you suggest action items while still saving their proposed plan.`;
 
 const PHASE_INSTRUCTIONS: Record<Exclude<DeepWorkPhase, 'done'>, string> = {
   planning:
@@ -34,9 +34,9 @@ const PHASE_INSTRUCTIONS: Record<Exclude<DeepWorkPhase, 'done'>, string> = {
 
 /** Added to the planning note when the student has open action items. */
 const PLAN_CHECK_WITH_SUGGESTION =
-  'Before saving a concrete plan, compare it with the open action items. If it works on one or more of them, save the plan and list their ids in "action_item_ids". If none of them supports the plan, do not save it yet: warmly say their notes have open items they could work on instead, list one or two of them (the most doable in the time left) each on its own line starting with "• ", ask whether they want to switch or keep their plan, and set "suggested_items" to true. This is a suggestion, not a requirement.';
+  'Before saving a concrete plan, compare it with the open action items. If it works on one or more of them, save the plan and list their ids in "action_item_ids". If none of them supports the plan, still save a one or two sentence restatement of their plan in "plan", then warmly say their notes have open items they could work on instead, list one or two of them (the most doable in the time left) each on its own line starting with "• ", ask whether they want to switch or keep their plan, and set "suggested_items" to true. This is a suggestion, not a requirement; their plan is saved either way.';
 const PLAN_CHECK_ALREADY_SUGGESTED =
-  'You already suggested action items this session. Do not suggest them again: if the student keeps their own plan, save it and give a short go-ahead. If they pick an action item, save that as the plan with its id in "action_item_ids".';
+  'You already suggested action items this session. Do not suggest them again: if the student keeps their own plan, leave "plan" empty (it is already saved) and give a short go-ahead. If they pick an action item, save that as the plan with its id in "action_item_ids".';
 
 const OUTPUT_SCHEMA = {
   type: 'object',
@@ -59,7 +59,7 @@ export type HostTurn = {
   summary: string | null;
   /** Action items (only ids from the context) the saved plan or summary works on */
   actionItemIds: string[];
-  /** This turn suggested action items instead of saving the plan */
+  /** This turn suggested action items (their proposed plan is still saved) */
   suggestedItems: boolean;
 };
 

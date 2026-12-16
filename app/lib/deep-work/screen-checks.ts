@@ -40,15 +40,6 @@ export function screenCheckTiming(source?: TimingSource | null, env: NodeJS.Proc
   return { checkIntervalMs, frameIntervalMs: Math.round(checkIntervalMs / FRAMES_PER_CHECK) };
 }
 
-/** When sharing starts: keep an already scheduled check (a refresh can't skip it), else schedule one. */
-export function nextCheckOnShareStart(
-  existing: Date | null,
-  timing: ScreenCheckTiming,
-  now = new Date()
-): Date {
-  return existing ?? new Date(now.getTime() + timing.checkIntervalMs);
-}
-
 export function isScreenCheckDue(nextScreenCheckAt: Date | null, now = new Date()): boolean {
   return nextScreenCheckAt !== null && now.getTime() >= nextScreenCheckAt.getTime() - EARLY_GRACE_MS;
 }
