@@ -322,7 +322,7 @@ model DeepWorkSession {
   firstCheckOnTrack  Boolean?
   /// Ids of the MonthlyActionItems the saved plan works on
   planActionItemIds  String[]              @default([])
-  /// When the host suggested working on a notes action item instead (at most once per session)
+  /// When the host suggested notes action items (at most once per session); their proposed plan is still saved
   planNudgedAt       DateTime?
   /// The pod (pair or trio) this session works in; null before pairing or when alone in the slot
   podId          String?

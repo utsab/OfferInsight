@@ -139,7 +139,7 @@ export async function POST(request: NextRequest) {
       scheduledStart: new Date(joinable.startIso),
       scheduledEnd: new Date(joinable.endIso),
     });
-    // Queues the 5-minute share reminder and the summary nudge (once per session).
+    // Cancels a pending no-show and queues the summary nudge (once per session).
     await onSessionJoined(session);
     await pairNow(session.id);
     syncNotesLater(userId, user, now);
