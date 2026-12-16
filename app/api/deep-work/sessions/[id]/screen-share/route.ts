@@ -7,10 +7,21 @@ import { prisma } from '@/db';
 type Action = 'started' | 'stopped' | 'keep' | 'turn_off';
 const ACTIONS: readonly Action[] = ['started', 'stopped', 'keep', 'turn_off'];
 
+/** `Date.now()` (or ISO string) from the browser for ordering started vs late stop beacons. */
+function clientActionAt(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string') {
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
 /**
- * Screen-share state from the room page. Body `{ action }`:
+ * Screen-share state from the room page. Body `{ action, at? }`:
  * - `started` / `stopped`: the browser began or stopped publishing its screen
  * - `keep` / `turn_off`: the student's answer to "keep tracking or turn sharing off?"
+ * - `at`: optional client timestamp so a delayed leave `stopped` cannot undo a newer `started`
  */
 export async function POST(request: NextRequest, context: { params: Promise<{ id: string }> }) {
   try {
@@ -31,6 +42,9 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
 
     const timing = screenCheckTiming(session);
     const now = new Date();
+    // Browser Date.now() for this share instance; leave beacons carry the leave-time value so a
+    // late stopped after rejoin+started can be ignored (same clock as the matching started).
+    const clientAt = clientActionAt(body?.at);
 
     if (action === 'started') {
       // Keep a check that's already scheduled, so a refresh can't skip it. If it's overdue
@@ -48,14 +62,26 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
           screenShareOn: true,
           nextScreenCheckAt,
           screenShareStoppedAt: null,
+          screenShareLastStartedAt: clientAt !== null ? new Date(clientAt) : now,
           ...(session.screenShareStartedAt ? {} : { screenShareStartedAt: now }),
         },
       });
       await onScreenShareStarted(id);
     } else if (action === 'stopped') {
+      // Stale leave beacon / duplicate stop after a newer started: do not clear share or re-arm nudges.
+      if (
+        clientAt !== null &&
+        session.screenShareLastStartedAt &&
+        clientAt < session.screenShareLastStartedAt.getTime()
+      ) {
+        return NextResponse.json(await sessionPayload(id));
+      }
+      if (!session.screenShareOn) {
+        return NextResponse.json(await sessionPayload(id));
+      }
       // Stopping during the first 30 minutes counts like not sharing: beeps and a Slack nudge
       // in 2 minutes, and a "Stopped sharing early" badge for instructors.
-      const early = session.screenShareOn && (await isShareRequired(session));
+      const early = await isShareRequired(session);
       await prisma.deepWorkSession.update({
         where: { id },
         data: {

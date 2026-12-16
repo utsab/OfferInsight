@@ -144,10 +144,11 @@ describe('POST /screen-check', () => {
 describe('POST /screen-share', () => {
   it('schedules the first check when sharing starts', async () => {
     db.deepWorkSession.findUnique.mockResolvedValue(row({ screenShareOn: false, nextScreenCheckAt: null }));
-    await screenShare(post('screen-share', { action: 'started' }), params);
+    await screenShare(post('screen-share', { action: 'started', at: NOW.getTime() }), params);
     const data = db.deepWorkSession.update.mock.calls[0][0].data;
     expect(data.screenShareOn).toBe(true);
     expect(data.screenShareStartedAt).toBeInstanceOf(Date);
+    expect(data.screenShareLastStartedAt).toEqual(NOW);
     expect(data.nextScreenCheckAt.toISOString()).toBe('2026-11-27T04:00:00.000Z');
     expect(onScreenShareStarted).toHaveBeenCalledWith('s1');
     expect(data.screenShareStoppedAt).toBeNull();
@@ -182,20 +183,53 @@ describe('POST /screen-share', () => {
     it('ignores a stop after the 30-minute check, or a repeat stop while not sharing', async () => {
       db.deepWorkSession.findUnique.mockResolvedValue(row({ screenShareOn: true, firstCheckOnTrack: true }));
       await screenShare(post('screen-share', { action: 'stopped' }), params);
+      expect(db.deepWorkSession.update.mock.calls.map((c) => c[0].data)).toEqual([{ screenShareOn: false }]);
       db.deepWorkSession.findUnique.mockResolvedValue(row({ screenShareOn: false }));
       await screenShare(post('screen-share', { action: 'stopped' }), params);
-      expect(db.deepWorkSession.update.mock.calls.map((c) => c[0].data)).toEqual([{ screenShareOn: false }, { screenShareOn: false }]);
+      expect(db.deepWorkSession.update).toHaveBeenCalledTimes(1);
       expect(onScreenShareStoppedEarly).not.toHaveBeenCalled();
+    });
+
+    it('ignores a late stop issued before a newer started (leave/rejoin race)', async () => {
+      const lastStarted = NOW.getTime();
+      db.deepWorkSession.findUnique.mockResolvedValue(
+        row({
+          screenShareOn: true,
+          firstCheckOnTrack: null,
+          screenShareLastStartedAt: new Date(lastStarted),
+        })
+      );
+      await screenShare(post('screen-share', { action: 'stopped', at: lastStarted - 5_000 }), params);
+      expect(db.deepWorkSession.update).not.toHaveBeenCalled();
+      expect(onScreenShareStoppedEarly).not.toHaveBeenCalled();
+    });
+
+    it('still records a stop from the current share instance', async () => {
+      const lastStarted = NOW.getTime() - 1_000;
+      db.deepWorkSession.findUnique.mockResolvedValue(
+        row({
+          screenShareOn: true,
+          firstCheckOnTrack: null,
+          screenShareLastStartedAt: new Date(lastStarted),
+        })
+      );
+      await screenShare(post('screen-share', { action: 'stopped', at: lastStarted + 500 }), params);
+      expect(db.deepWorkSession.update.mock.calls[0][0].data).toMatchObject({
+        screenShareOn: false,
+        screenShareStoppedAt: expect.any(Date),
+      });
+      expect(onScreenShareStoppedEarly).toHaveBeenCalled();
     });
   });
 
   it('keeps a pending check after a refresh', async () => {
     const pending = new Date('2026-11-27T03:40:00Z');
     db.deepWorkSession.findUnique.mockResolvedValue(row({ screenShareOn: false, nextScreenCheckAt: pending, screenShareStartedAt: new Date('2026-11-27T03:10:00Z') }));
-    await screenShare(post('screen-share', { action: 'started' }), params);
+    await screenShare(post('screen-share', { action: 'started', at: NOW.getTime() }), params);
     expect(db.deepWorkSession.update.mock.calls[0][0].data.nextScreenCheckAt).toBe(pending);
     // The first share time stays as it was
     expect(db.deepWorkSession.update.mock.calls[0][0].data).not.toHaveProperty('screenShareStartedAt');
+    expect(db.deepWorkSession.update.mock.calls[0][0].data.screenShareLastStartedAt).toEqual(NOW);
   });
 
   it('gives an overdue check one frame interval instead of skipping it', async () => {

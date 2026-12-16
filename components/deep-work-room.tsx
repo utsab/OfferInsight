@@ -209,7 +209,7 @@ export default function DeepWorkRoom({ sessionId }: { sessionId: string }) {
       const res = await fetch(`/api/deep-work/sessions/${encodeURIComponent(sessionId)}/screen-share`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action }),
+        body: JSON.stringify({ action, at: Date.now() }),
       });
       const payload = await readJson(res);
       apply(payload);
@@ -268,7 +268,7 @@ export default function DeepWorkRoom({ sessionId }: { sessionId: string }) {
       if (!sharingRef.current) return;
       navigator.sendBeacon(
         `/api/deep-work/sessions/${encodeURIComponent(sessionId)}/screen-share`,
-        new Blob([JSON.stringify({ action: 'stopped' })], { type: 'application/json' })
+        new Blob([JSON.stringify({ action: 'stopped', at: Date.now() })], { type: 'application/json' })
       );
     };
     window.addEventListener('pagehide', onPageHide);
