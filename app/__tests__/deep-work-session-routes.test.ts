@@ -248,23 +248,54 @@ describe('POST /api/deep-work/sessions/[id]/messages', () => {
     expect(mockMark.mock.calls[0][0]).toMatchObject({ userId: 'user-1', sessionId: 's1', itemIds: ['i1'], note: 'Session plan: Watch the video' });
   });
 
-  it('records the one-time suggestion without saving a plan', async () => {
+  it('saves the proposed plan when suggesting action items', async () => {
     db.deepWorkSession.findUnique.mockResolvedValue(sessionRow());
-    db.deepWorkSession.findUniqueOrThrow.mockResolvedValue(sessionRow());
-    mockHost.mockResolvedValue({ reply: 'Consider:\n• Watch the video', plan: null, summary: null, actionItemIds: [], suggestedItems: true });
+    db.deepWorkSession.findUniqueOrThrow.mockResolvedValue(sessionRow({ plan: 'LeetCode' }));
+    mockHost.mockResolvedValue({
+      reply: 'Consider:\n• Watch the video',
+      plan: 'LeetCode',
+      summary: null,
+      actionItemIds: [],
+      suggestedItems: true,
+    });
     await postMessage(req(`${BASE}/s1/messages`, { content: 'LeetCode' }), params('s1'));
-    const data = db.deepWorkSession.update.mock.calls[0][0].data;
-    expect(Object.keys(data)).toEqual(['planNudgedAt']);
+    expect(db.deepWorkSession.update.mock.calls[0][0].data).toEqual({
+      plan: 'LeetCode',
+      planActionItemIds: [],
+      planSavedAt: expect.any(Date),
+      planNudgedAt: expect.any(Date),
+    });
+    expect(onPlanSaved).toHaveBeenCalled();
     expect(mockMark).not.toHaveBeenCalled();
   });
 
+  it('falls back to the student message when a nudge leaves plan empty', async () => {
+    db.deepWorkSession.findUnique.mockResolvedValue(sessionRow());
+    db.deepWorkSession.findUniqueOrThrow.mockResolvedValue(sessionRow({ plan: 'LeetCode' }));
+    mockHost.mockResolvedValue({
+      reply: 'Consider:\n• Watch the video',
+      plan: null,
+      summary: null,
+      actionItemIds: [],
+      suggestedItems: true,
+    });
+    await postMessage(req(`${BASE}/s1/messages`, { content: 'LeetCode' }), params('s1'));
+    expect(db.deepWorkSession.update.mock.calls[0][0].data).toEqual({
+      plan: 'LeetCode',
+      planActionItemIds: [],
+      planSavedAt: expect.any(Date),
+      planNudgedAt: expect.any(Date),
+    });
+    expect(onPlanSaved).toHaveBeenCalled();
+  });
+
   it('tells the host it already suggested items', async () => {
-    db.deepWorkSession.findUnique.mockResolvedValue(sessionRow({ planNudgedAt: new Date() }));
+    db.deepWorkSession.findUnique.mockResolvedValue(sessionRow({ plan: 'LeetCode', planSavedAt: new Date(), planNudgedAt: new Date() }));
     db.deepWorkSession.findUniqueOrThrow.mockResolvedValue(sessionRow());
-    mockHost.mockResolvedValue({ reply: 'OK, go.', plan: 'LeetCode', summary: null, actionItemIds: [], suggestedItems: true });
+    mockHost.mockResolvedValue({ reply: 'OK, go.', plan: null, summary: null, actionItemIds: [], suggestedItems: false });
     await postMessage(req(`${BASE}/s1/messages`, { content: 'I will keep my plan' }), params('s1'));
     expect(mockHost.mock.calls[0][0].itemsSuggested).toBe(true);
-    expect(db.deepWorkSession.update.mock.calls[0][0].data).toEqual({ plan: 'LeetCode', planActionItemIds: [], planSavedAt: expect.any(Date) });
+    expect(db.deepWorkSession.update).not.toHaveBeenCalled();
   });
 
   it('marks items from the summary attempted', async () => {
